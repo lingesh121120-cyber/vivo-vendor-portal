@@ -1101,28 +1101,43 @@ function renderStepFields(stepId, d) {
       const hasWeb = d.hasWebsite === 'Yes';
       const hasInsta = d.hasInstagram === 'Yes';
       const hasYt = d.hasYoutube === 'Yes';
+      const contactBlock = (title, hint, nameKey, desigKey, mobKey) => `
+        <div class="form-section">
+          <div class="form-section-title">${title} <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3)">— ${hint}</span></div>
+          <div class="form-grid form-grid-3">
+            ${textField(nameKey, 'Name', d, true)}
+            ${textField(desigKey, 'Designation', d, true)}
+            ${textField(mobKey, 'Mobile Number', d, true, 'tel', '10-digit mobile')}
+          </div>
+        </div>`;
       return `
-      <div class="form-grid">
-        ${textField('contactPerson', 'Primary Contact Person', d, true)}
-        ${textField('designation', 'Designation', d, true)}
-        ${textField('mobile', 'Mobile Number', d, true, 'tel', '10-digit mobile')}
-        ${textField('email', 'Email', d, true, 'email', 'name@company.com')}
-        ${textField('city', 'City', d, true)}
+      ${contactBlock('Primary Contact', 'main person to reach', 'contactPerson', 'designation', 'mobile')}
+      ${contactBlock('Secondary Contact', 'if the primary is unavailable', 'contactPerson2', 'designation2', 'mobile2')}
+      ${contactBlock('Third Contact', 'final fallback', 'contactPerson3', 'designation3', 'mobile3')}
+      <div class="form-section">
+        <div class="form-section-title">Company Details</div>
+        <div class="form-grid">
+          ${textField('email', 'Email', d, true, 'email', 'name@company.com')}
+          ${textField('city', 'City', d, true)}
+        </div>
+        <div class="form-grid" style="margin-top:16px">
+          ${textareaField('officeAddress', 'Office Address', d, true)}
+        </div>
       </div>
-      <div class="form-grid" style="margin-top:16px">
-        ${textareaField('officeAddress', 'Office Address', d, true)}
-      </div>
-      <div class="form-grid form-grid-2" style="margin-top:16px">
-        ${radioField('hasWebsite', 'Do you have a website?', d, ['Yes', 'No'])}
-        ${hasWeb ? textField('website', 'Website', d, true, 'url', 'https://yoursite.com') : '<div></div>'}
-      </div>
-      <div class="form-grid form-grid-2" style="margin-top:16px">
-        ${radioField('hasInstagram', 'Do you have Instagram?', d, ['Yes', 'No'])}
-        ${hasInsta ? textField('instagram', 'Instagram', d, true, 'text', '@handle or URL') : '<div></div>'}
-      </div>
-      <div class="form-grid form-grid-2" style="margin-top:16px">
-        ${radioField('hasYoutube', 'Do you have YouTube?', d, ['Yes', 'No'])}
-        ${hasYt ? textField('youtube', 'YouTube', d, true, 'text', 'Channel URL') : '<div></div>'}
+      <div class="form-section">
+        <div class="form-section-title">Online Presence</div>
+        <div class="form-grid form-grid-2">
+          ${radioField('hasWebsite', 'Do you have a website?', d, ['Yes', 'No'])}
+          ${hasWeb ? textField('website', 'Website', d, true, 'url', 'https://yoursite.com') : '<div></div>'}
+        </div>
+        <div class="form-grid form-grid-2" style="margin-top:16px">
+          ${radioField('hasInstagram', 'Do you have Instagram?', d, ['Yes', 'No'])}
+          ${hasInsta ? textField('instagram', 'Instagram', d, true, 'text', '@handle or URL') : '<div></div>'}
+        </div>
+        <div class="form-grid form-grid-2" style="margin-top:16px">
+          ${radioField('hasYoutube', 'Do you have YouTube?', d, ['Yes', 'No'])}
+          ${hasYt ? textField('youtube', 'YouTube', d, true, 'text', 'Channel URL') : '<div></div>'}
+        </div>
       </div>`;
     }
 
@@ -1414,7 +1429,7 @@ function validateFieldLive(key, value, el) {
   let valid = true, msg = '';
   if (value) {
     if (key === 'email' && !Validators.email(value)) { valid = false; msg = 'Invalid email address'; }
-    if (key === 'mobile' && !Validators.phone(value)) { valid = false; msg = 'Enter a valid 10-digit mobile number'; }
+    if ((key === 'mobile' || key === 'mobile2' || key === 'mobile3') && !Validators.phone(value)) { valid = false; msg = 'Enter a valid 10-digit mobile number'; }
     if (key === 'website' && !Validators.website(value)) { valid = false; msg = 'Invalid website URL'; }
     if (key === 'gstNumber' && !Validators.gst(value)) { valid = false; msg = 'Invalid GSTIN format'; }
     if (key === 'panNumber' && !Validators.pan(value)) { valid = false; msg = 'Invalid PAN format'; }
@@ -1883,9 +1898,9 @@ function infoItem(label, val) {
 }
 function profileOverview(v) {
   return `<div class="info-grid">
-    ${infoItem('Contact Person', v.contactPerson)}
-    ${infoItem('Designation', v.designation)}
-    ${infoItem('Mobile', v.mobile)}
+    ${infoItem('Primary Contact', (v.contactPerson || '—') + (v.designation ? ' · ' + v.designation : '') + (v.mobile ? ' · ' + v.mobile : ''))}
+    ${infoItem('Secondary Contact', v.contactPerson2 ? (v.contactPerson2 + (v.designation2 ? ' · ' + v.designation2 : '') + (v.mobile2 ? ' · ' + v.mobile2 : '')) : '—')}
+    ${infoItem('Third Contact', v.contactPerson3 ? (v.contactPerson3 + (v.designation3 ? ' · ' + v.designation3 : '') + (v.mobile3 ? ' · ' + v.mobile3 : '')) : '—')}
     ${infoItem('Email', v.email)}
     ${infoItem('Website', v.website)}
     ${infoItem('City', v.city)}
@@ -2157,9 +2172,15 @@ function exportVendorList() {
     ['Type of Business', v => v.businessType],
     ['Year of Establishment', v => v.yearEstablished],
     ['Nature of Services', v => v.natureOfServices],
-    ['Contact Person', v => v.contactPerson],
-    ['Designation', v => v.designation],
-    ['Mobile', v => v.mobile],
+    ['Primary Contact', v => v.contactPerson],
+    ['Primary Designation', v => v.designation],
+    ['Primary Mobile', v => v.mobile],
+    ['Secondary Contact', v => v.contactPerson2],
+    ['Secondary Designation', v => v.designation2],
+    ['Secondary Mobile', v => v.mobile2],
+    ['Third Contact', v => v.contactPerson3],
+    ['Third Designation', v => v.designation3],
+    ['Third Mobile', v => v.mobile3],
     ['Email', v => v.email],
     ['Website', v => v.website],
     ['City', v => v.city],
@@ -2254,7 +2275,7 @@ function exportVendorsPDF() {
         <div class="vmeta">${val(v.brandName)} &middot; ${val(v.businessType)} &middot; ${STATUS_LABELS[v.status] || esc(v.status)}${s.total ? ' &middot; Score ' + s.total + '/100 (' + s.grade + ')' : ''}</div>
       </div>
       ${section('Company', row('Company/Firm', val(v.companyName)) + row('Brand', val(v.brandName)) + row('Type', val(v.businessType)) + row('Established', val(v.yearEstablished)) + row('Services', val(v.natureOfServices)))}
-      ${section('Contact', row('Contact Person', val(v.contactPerson)) + row('Designation', val(v.designation)) + row('Mobile', val(v.mobile)) + row('Email', val(v.email)) + row('Website', val(v.website)) + row('City', val(v.city)) + row('Address', val(v.officeAddress)) + row('Instagram', val(v.instagram)) + row('YouTube', val(v.youtube)))}
+      ${section('Contacts', row('Primary', val(v.contactPerson) + (v.designation ? ', ' + esc(v.designation) : '') + (v.mobile ? ' — ' + esc(v.mobile) : '')) + row('Secondary', val(v.contactPerson2) + (v.designation2 ? ', ' + esc(v.designation2) : '') + (v.mobile2 ? ' — ' + esc(v.mobile2) : '')) + row('Third', val(v.contactPerson3) + (v.designation3 ? ', ' + esc(v.designation3) : '') + (v.mobile3 ? ' — ' + esc(v.mobile3) : '')) + row('Email', val(v.email)) + row('Website', val(v.website)) + row('City', val(v.city)) + row('Address', val(v.officeAddress)) + row('Instagram', val(v.instagram)) + row('YouTube', val(v.youtube)))}
       ${section('Business &amp; Work', row('Experience', val(v.yearsExperience) + (v.yearsExperience ? ' yrs' : '')) + row('Team Size', val(v.teamSize)) + row('Major Clients', val(v.majorClients)) + row('Portfolio', val(v.portfolioLink)) + row('Projects', projList(v)))}
       ${section('Technical', row('Primary Camera', arr(v.primaryCamera)) + row('Backup Camera', arr(v.backupCamera)) + row('Lens', arr(v.lens)) + row('Lighting', arr(v.lighting)) + row('Audio', arr(v.audio)) + row('Drone', val(v.droneModel)) + row('Gimbal', val(v.gimbal)) + row('Resolution', val(v.recordingResolution)) + row('Frame Rates', val(v.frameRates)) + row('Editing Software', arr(v.editingSoftware)) + row('AI Tools', arr(v.aiTools)) + row('Motion Graphics', arr(v.motionGraphics)) + row('Colour Grading', arr(v.colourGrading)) + row('RAW Footage', val(v.rawFootage)) + row('Editable Files', val(v.editableFiles)) + row('Delivery Formats', val(v.deliveryFormats)) + row('Turnaround', val(v.turnaroundTime)))}
       ${section('Creative', row('Editing Style', val(v.editingStyle)) + row('Urgent Delivery', val(v.urgentDelivery)) + row('Weekend Availability', val(v.weekendAvailability)) + row('Tight Deadline', val(v.tightDeadline)) + row('Communication', val(v.communicationPlatform)) + row('Feedback', val(v.feedbackMethod)) + row('Response Time', val(v.responseTime)) + row('File Sharing', val(v.fileSharingPlatform)) + row('Specialization', val(v.contentSpecialization)) + row('Strengths', val(v.uniqueStrengths)) + row('Best Videos', val(v.bestVideos)))}
