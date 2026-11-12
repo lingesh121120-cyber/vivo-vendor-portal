@@ -107,6 +107,7 @@ const State = {
   currentPage: 'dashboard',
   currentFilter: 'all',
   currentSort: 'newest',
+  deptFilter: 'all',
   vendorSearch: '',
   wizard: {
     step: 0,
@@ -134,11 +135,19 @@ const Auth = {
 
   showLanding() {
     $('#authLanding').style.display = 'block';
+    $('#authDept').style.display = 'none';
     $('#authAdmin').style.display = 'none';
     $('#authError').textContent = '';
   },
+  // Vendor Registration → choose department (Marcom / Branding)
+  showDeptSelect() {
+    $('#authLanding').style.display = 'none';
+    $('#authAdmin').style.display = 'none';
+    $('#authDept').style.display = 'block';
+  },
   showAdminLogin() {
     $('#authLanding').style.display = 'none';
+    $('#authDept').style.display = 'none';
     $('#authAdmin').style.display = 'block';
     $('#authError').textContent = '';
     setTimeout(() => $('#adminUser').focus(), 100);
@@ -161,11 +170,13 @@ const Auth = {
       .finally(() => { btn.disabled = false; });
   },
 
-  enterVendor() {
+  enterVendor(dept) {
     this.mode = 'vendor';
+    this.dept = DEPARTMENTS.includes(dept) ? dept : DEFAULT_DEPT;
     document.body.classList.remove('mode-admin');
     document.body.classList.add('mode-vendor');
-    startFreshWizard();
+    $('#vbbSub').textContent = `Fangs Technology Pvt Ltd · ${this.dept}`;
+    startFreshWizard(this.dept);
     navigate('onboarding');
   },
 
@@ -189,8 +200,9 @@ const Auth = {
     this.showLanding();
   },
 
+  // "Register Another Vendor" — same department as the one just submitted
   startNewVendorRegistration() {
-    startFreshWizard();
+    startFreshWizard(this.dept);
     navigate('onboarding');
   }
 };
@@ -206,9 +218,18 @@ function friendlyAuthError(err) {
   return 'Sign-in failed. Please try again.';
 }
 
-function startFreshWizard() {
-  State.wizard = { step: 0, maxStep: 0, editingId: null, data: { id: uid(), status: 'draft', projects: [] }, docFiles: {} };
+function startFreshWizard(dept = DEFAULT_DEPT) {
+  State.wizard = { step: 0, maxStep: 0, editingId: null, data: { id: uid(), status: 'draft', department: dept, projects: [] }, docFiles: {} };
 }
+
+/* ═══════════════════ DEPARTMENTS ═══════════════════
+   Every vendor belongs to one department. Records created before
+   departments existed have no `department` field and count as Marcom. */
+const DEPARTMENTS = ['Marcom', 'Branding'];
+const DEFAULT_DEPT = 'Marcom';
+const deptOf = v => (v && DEPARTMENTS.includes(v.department)) ? v.department : DEFAULT_DEPT;
+const deptBadge = v => `<span class="dept-badge dept-${deptOf(v).toLowerCase()}">${deptOf(v)}</span>`;
+function setDeptFilter(dept) { State.deptFilter = dept; renderVendors(); }
 
 /* ═══════════════════ CONSTANTS ═══════════════════ */
 const STATUS_LABELS = {
@@ -465,7 +486,7 @@ function renderRecentVendors(vendors) {
       <div class="rv-avatar">${esc(initials(v.companyName))}</div>
       <div>
         <div class="rv-name">${esc(v.companyName || 'Unnamed')}</div>
-        <div class="rv-type">${esc(v.businessType || v.natureOfServices || '—')}</div>
+        <div class="rv-type">${deptOf(v)} · ${esc(v.businessType || v.natureOfServices || '—')}</div>
       </div>
       <div class="rv-status"><span class="badge ${STATUS_BADGE[v.status] || 'badge-draft'}">${STATUS_LABELS[v.status] || 'Draft'}</span></div>
     </div>`).join('');
@@ -887,6 +908,10 @@ function filterVendors() {
 
 function getFilteredVendors() {
   let vendors = DataStore.getAll();
+  // Filter by department
+  if (State.deptFilter && State.deptFilter !== 'all') {
+    vendors = vendors.filter(v => deptOf(v) === State.deptFilter);
+  }
   // Filter by status
   if (State.currentFilter !== 'all') {
     if (State.currentFilter === 'pending') {
@@ -938,7 +963,7 @@ function renderVendors() {
         <div class="vendor-card-avatar">${esc(initials(v.companyName))}</div>
         <div style="flex:1;min-width:0">
           <div class="vendor-card-name">${esc(v.companyName || 'Unnamed Vendor')}</div>
-          <div class="vendor-card-type">${esc(v.brandName || v.businessType || '—')}</div>
+          <div class="vendor-card-type">${deptBadge(v)} ${esc(v.brandName || v.businessType || '—')}</div>
         </div>
         <div class="vendor-card-status"><span class="badge ${STATUS_BADGE[v.status]}">${STATUS_LABELS[v.status]}</span></div>
       </div>
@@ -982,7 +1007,7 @@ function handleGlobalSearch(q) {
     dd.innerHTML = results.map(v => `
       <div class="search-result-item" onclick="openVendorProfile('${v.id}'); $('#globalSearch').value=''; $('#searchDropdown').classList.remove('visible');">
         <div class="sr-name">${esc(v.companyName)}</div>
-        <div class="sr-sub">${esc(v.businessType || '')} · ${STATUS_LABELS[v.status]}</div>
+        <div class="sr-sub">${deptOf(v)} · ${esc(v.businessType || '')} · ${STATUS_LABELS[v.status]}</div>
       </div>`).join('');
   }
   dd.classList.add('visible');
@@ -996,6 +1021,7 @@ function initWizard() {
     State.wizard.step = 0;
     State.wizard.maxStep = 0;
   }
+  $('#wizardTitle').textContent = `Vendor Onboarding — ${deptOf(State.wizard.data)}`;
   renderWizardSteps();
   renderWizardStep();
 }
@@ -1835,6 +1861,7 @@ function openVendorProfile(id) {
           <div class="profile-type">${esc(v.brandName ? v.brandName + ' · ' : '')}${esc(v.businessType || '')} ${v.city ? '· ' + esc(v.city) : ''}</div>
         </div>
         <div class="profile-top-right">
+          ${deptBadge(v)}
           <span class="badge ${STATUS_BADGE[v.status]}">${STATUS_LABELS[v.status]}</span>
           ${score.grade ? `<span class="score-badge ${gradeClass(score.grade)}">${score.grade}</span>` : ''}
         </div>
@@ -2167,6 +2194,7 @@ function exportVendorList() {
 
   // Every field a vendor fills, in a sensible order, with readable headers
   const cols = [
+    ['Department', v => deptOf(v)],
     ['Company/Firm Name', v => v.companyName],
     ['Brand Name', v => v.brandName],
     ['Type of Business', v => v.businessType],
@@ -2272,7 +2300,7 @@ function exportVendorsPDF() {
     return `<div class="vendor">
       <div class="vhead">
         <div class="vname">${val(v.companyName)}</div>
-        <div class="vmeta">${val(v.brandName)} &middot; ${val(v.businessType)} &middot; ${STATUS_LABELS[v.status] || esc(v.status)}${s.total ? ' &middot; Score ' + s.total + '/100 (' + s.grade + ')' : ''}</div>
+        <div class="vmeta">${deptOf(v)} &middot; ${val(v.brandName)} &middot; ${val(v.businessType)} &middot; ${STATUS_LABELS[v.status] || esc(v.status)}${s.total ? ' &middot; Score ' + s.total + '/100 (' + s.grade + ')' : ''}</div>
       </div>
       ${section('Company', row('Company/Firm', val(v.companyName)) + row('Brand', val(v.brandName)) + row('Type', val(v.businessType)) + row('Established', val(v.yearEstablished)) + row('Services', val(v.natureOfServices)))}
       ${section('Contacts', row('Primary', val(v.contactPerson) + (v.designation ? ', ' + esc(v.designation) : '') + (v.mobile ? ' — ' + esc(v.mobile) : '')) + row('Secondary', val(v.contactPerson2) + (v.designation2 ? ', ' + esc(v.designation2) : '') + (v.mobile2 ? ' — ' + esc(v.mobile2) : '')) + row('Third', val(v.contactPerson3) + (v.designation3 ? ', ' + esc(v.designation3) : '') + (v.mobile3 ? ' — ' + esc(v.mobile3) : '')) + row('Email', val(v.email)) + row('Website', val(v.website)) + row('City', val(v.city)) + row('Address', val(v.officeAddress)) + row('Instagram', val(v.instagram)) + row('YouTube', val(v.youtube)))}

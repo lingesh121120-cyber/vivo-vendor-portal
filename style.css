@@ -80,6 +80,13 @@ body:not(.mode-admin):not(.mode-vendor) .fab { display: none; }
 .auth-role-icon svg { width: 27px; height: 27px; color: #fff; }
 .auth-role-icon.vendor { background: linear-gradient(135deg,#3b82f6,#2563eb); }
 .auth-role-icon.admin { background: linear-gradient(135deg,#8b5cf6,#6d28d9); }
+.auth-role-icon.marcom { background: linear-gradient(135deg,#0ea5e9,#2563eb); }
+.auth-role-icon.branding { background: linear-gradient(135deg,#f59e0b,#ea580c); }
+
+/* Department badges */
+.dept-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.2px; }
+.dept-marcom { background: rgba(14,165,233,0.12); color: #0284c7; }
+.dept-branding { background: rgba(245,158,11,0.14); color: #c2410c; }
 .auth-role-title { font-size: 19px; font-weight: 700; margin-bottom: 8px; }
 .auth-role-desc { font-size: 13.5px; color: rgba(255,255,255,0.6); line-height: 1.6; margin-bottom: 20px; min-height: 66px; }
 .auth-role-cta {

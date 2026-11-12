@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20260713d" />
+  <link rel="stylesheet" href="style.css?v=20261112a" />
   <!-- Firebase bridge (connects the app to the database + admin login) -->
-  <script type="module" src="firebase-init.js?v=20260713d"></script>
+  <script type="module" src="firebase-init.js?v=20261112a"></script>
 </head>
 <body>
 
@@ -34,7 +34,7 @@
       <h1 class="auth-title">Welcome</h1>
       <p class="auth-subtitle">Choose how you'd like to continue</p>
       <div class="auth-roles">
-        <button class="auth-role-card" onclick="Auth.enterVendor()">
+        <button class="auth-role-card" onclick="Auth.showDeptSelect()">
           <div class="auth-role-icon vendor">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
           </div>
@@ -52,6 +52,38 @@
           <div class="auth-role-title">Login as Admin</div>
           <div class="auth-role-desc">Authorized personnel only. Full access to dashboard, analytics, reviews and management.</div>
           <div class="auth-role-cta">Admin Login
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+          </div>
+        </button>
+      </div>
+    </div>
+
+    <!-- DEPARTMENT SELECTION (vendor registration) -->
+    <div id="authDept" style="display:none">
+      <button class="auth-back" onclick="Auth.showLanding()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+        Back
+      </button>
+      <h1 class="auth-title">Vendor Registration</h1>
+      <p class="auth-subtitle">Choose the department you're registering with</p>
+      <div class="auth-roles">
+        <button class="auth-role-card" onclick="Auth.enterVendor('Marcom')">
+          <div class="auth-role-icon marcom">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          </div>
+          <div class="auth-role-title">Marcom</div>
+          <div class="auth-role-desc">Marketing communications vendors: video production, photography, post-production and creative content.</div>
+          <div class="auth-role-cta">Register with Marcom
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+          </div>
+        </button>
+        <button class="auth-role-card" onclick="Auth.enterVendor('Branding')">
+          <div class="auth-role-icon branding">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+          </div>
+          <div class="auth-role-title">Branding</div>
+          <div class="auth-role-desc">Branding vendors: in-store branding, signage, fabrication, printing and brand visibility work.</div>
+          <div class="auth-role-cta">Register with Branding
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
           </div>
         </button>
@@ -154,7 +186,7 @@
       <svg class="vivo-logo" viewBox="0 0 92 30" xmlns="http://www.w3.org/2000/svg"><text x="0" y="24" font-family="Inter, Arial, sans-serif" font-size="30" font-weight="800" letter-spacing="-2.5" fill="currentColor">vivo</text></svg>
       <div>
         <div class="vbb-name">Vendor Onboarding Form</div>
-        <div class="vbb-sub">Fangs Technology Pvt Ltd</div>
+        <div class="vbb-sub" id="vbbSub">Fangs Technology Pvt Ltd</div>
       </div>
     </div>
     <button class="btn btn-ghost" onclick="Auth.logout()">
@@ -361,6 +393,13 @@
         <button class="filter-chip" data-filter="blacklisted" onclick="setFilter('blacklisted')">Blacklisted</button>
       </div>
       <div class="filter-sort">
+        <select id="deptFilter" onchange="setDeptFilter(this.value)" title="Department">
+          <option value="all">All Departments</option>
+          <option value="Marcom">Marcom</option>
+          <option value="Branding">Branding</option>
+        </select>
+      </div>
+      <div class="filter-sort">
         <select onchange="sortVendors(this.value)">
           <option value="newest">Newest First</option>
           <option value="oldest">Oldest First</option>
@@ -555,6 +594,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-container" id="toastContainer"></div>
 
-<script src="script.js?v=20260713d"></script>
+<script src="script.js?v=20261112a"></script>
 </body>
 </html>
