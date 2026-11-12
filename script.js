@@ -45,7 +45,13 @@ const DataStore = {
     if (window.FB) window.FB.unsubscribeVendors();
   },
 
-  getAll() { return this.cache.slice(); },
+  // Admins only ever see the department they chose (Marcom / Branding)
+  getAll() {
+    const dept = State.adminDept;
+    return dept ? this.cache.filter(v => deptOf(v) === dept) : this.cache.slice();
+  },
+  // Every department — used for GST/PAN duplicate checks
+  getAllDepts() { return this.cache.slice(); },
   get(id) { return this.cache.find(v => v.id === id); },
 
   // Admin create/update. Optimistically updates the cache, then writes to Firebase.
@@ -68,10 +74,10 @@ const DataStore = {
       window.FB.removeVendorDocs(id).catch(() => {});
     }
   },
-  // Admin "Clear all" — removes every vendor node (and its documents) from Firebase
+  // Admin "Clear all" — removes every vendor (and documents) in the CURRENT department only
   clearAll() {
-    const ids = this.cache.map(v => v.id);
-    this.cache = [];
+    const ids = this.getAll().map(v => v.id);
+    this.cache = this.cache.filter(v => !ids.includes(v.id));
     if (window.FB) ids.forEach(id => {
       window.FB.removeVendor(id).catch(() => {});
       window.FB.removeVendorDocs(id).catch(() => {});
@@ -107,7 +113,7 @@ const State = {
   currentPage: 'dashboard',
   currentFilter: 'all',
   currentSort: 'newest',
-  deptFilter: 'all',
+  adminDept: null, // department the signed-in admin is managing
   vendorSearch: '',
   wizard: {
     step: 0,
@@ -136,6 +142,7 @@ const Auth = {
   showLanding() {
     $('#authLanding').style.display = 'block';
     $('#authDept').style.display = 'none';
+    $('#authAdminDept').style.display = 'none';
     $('#authAdmin').style.display = 'none';
     $('#authError').textContent = '';
   },
@@ -180,19 +187,51 @@ const Auth = {
     navigate('onboarding');
   },
 
-  // Called by the Firebase auth listener once an admin is signed in
+  // Called by the Firebase auth listener once an admin is signed in.
+  // The admin then picks which department (Marcom / Branding) to manage;
+  // the choice is remembered for the browser session.
   enterAdmin() {
     this.mode = 'admin';
     document.body.classList.remove('mode-vendor');
-    document.body.classList.add('mode-admin');
     DataStore.subscribe();
+    const saved = sessionStorage.getItem(this.ADMIN_DEPT_KEY);
+    if (DEPARTMENTS.includes(saved)) this.enterAdminDept(saved, true);
+    else this.showAdminDeptSelect();
+  },
+  ADMIN_DEPT_KEY: 'vendoriq_admin_dept',
+
+  // Show the department picker on the gate screen (signed in, no dept chosen yet)
+  showAdminDeptSelect() {
+    document.body.classList.remove('mode-admin');
+    $('#vendorProfileModal').classList.remove('open');
+    $('#authLanding').style.display = 'none';
+    $('#authDept').style.display = 'none';
+    $('#authAdmin').style.display = 'none';
+    $('#authAdminDept').style.display = 'block';
+  },
+
+  enterAdminDept(dept, silent) {
+    State.adminDept = DEPARTMENTS.includes(dept) ? dept : DEFAULT_DEPT;
+    sessionStorage.setItem(this.ADMIN_DEPT_KEY, State.adminDept);
+    $('#authAdminDept').style.display = 'none';
+    $('#sidebarDept').textContent = State.adminDept;
+    $('#sidebarDept').className = 'sidebar-dept-name dept-' + State.adminDept.toLowerCase();
+    $('#dashDept').textContent = State.adminDept;
+    document.body.classList.add('mode-admin');
+    // Reset list filters when switching teams
+    State.currentFilter = 'all'; State.vendorSearch = '';
+    const vs = $('#vendorSearch'); if (vs) vs.value = '';
+    $$('.filter-chip').forEach(c => c.classList.toggle('active', c.dataset.filter === 'all'));
+    updateSidebarBadges();
     navigate('dashboard');
-    toast('Welcome back', 'success', 2500);
+    if (!silent) toast(`Managing ${State.adminDept} vendors`, 'success', 2500);
   },
 
   logout() {
-    const wasAdmin = document.body.classList.contains('mode-admin');
+    const wasAdmin = this.mode === 'admin';
     State.wizard = { step: 0, maxStep: 0, editingId: null, data: {} };
+    State.adminDept = null;
+    sessionStorage.removeItem(this.ADMIN_DEPT_KEY);
     this.mode = null;
     document.body.classList.remove('mode-admin', 'mode-vendor');
     DataStore.unsubscribe();
@@ -229,7 +268,6 @@ const DEPARTMENTS = ['Marcom', 'Branding'];
 const DEFAULT_DEPT = 'Marcom';
 const deptOf = v => (v && DEPARTMENTS.includes(v.department)) ? v.department : DEFAULT_DEPT;
 const deptBadge = v => `<span class="dept-badge dept-${deptOf(v).toLowerCase()}">${deptOf(v)}</span>`;
-function setDeptFilter(dept) { State.deptFilter = dept; renderVendors(); }
 
 /* ═══════════════════ CONSTANTS ═══════════════════ */
 const STATUS_LABELS = {
@@ -908,10 +946,6 @@ function filterVendors() {
 
 function getFilteredVendors() {
   let vendors = DataStore.getAll();
-  // Filter by department
-  if (State.deptFilter && State.deptFilter !== 'all') {
-    vendors = vendors.filter(v => deptOf(v) === State.deptFilter);
-  }
   // Filter by status
   if (State.currentFilter !== 'all') {
     if (State.currentFilter === 'pending') {
@@ -1017,7 +1051,7 @@ function handleGlobalSearch(q) {
 function initWizard() {
   if (!State.wizard.editingId && Object.keys(State.wizard.data).length === 0) {
     // fresh
-    State.wizard.data = { id: uid(), status: 'draft', projects: [] };
+    State.wizard.data = { id: uid(), status: 'draft', department: State.adminDept || DEFAULT_DEPT, projects: [] };
     State.wizard.step = 0;
     State.wizard.maxStep = 0;
   }
@@ -1463,11 +1497,11 @@ function validateFieldLive(key, value, el) {
     if ((key === 'yearEstablished') && !Validators.year(value)) { valid = false; msg = 'Enter a valid year'; }
     // Duplicate detection
     if (valid && key === 'gstNumber' && Validators.gst(value)) {
-      const dup = DataStore.getAll().find(v => v.id !== State.wizard.data.id && (v.gstNumber || '').toUpperCase() === value.toUpperCase());
+      const dup = DataStore.getAllDepts().find(v => v.id !== State.wizard.data.id && (v.gstNumber || '').toUpperCase() === value.toUpperCase());
       if (dup) { valid = false; msg = `Duplicate GST — already registered to ${dup.companyName}`; }
     }
     if (valid && key === 'panNumber' && Validators.pan(value)) {
-      const dup = DataStore.getAll().find(v => v.id !== State.wizard.data.id && (v.panNumber || '').toUpperCase() === value.toUpperCase());
+      const dup = DataStore.getAllDepts().find(v => v.id !== State.wizard.data.id && (v.panNumber || '').toUpperCase() === value.toUpperCase());
       if (dup) { valid = false; msg = `Duplicate PAN — already registered to ${dup.companyName}`; }
     }
   }
@@ -2142,7 +2176,7 @@ function confirmClearData() {
   showConfirm({
     icon: '⚠️',
     title: 'Clear all data?',
-    message: 'This will permanently delete ALL vendors and activity. This cannot be undone.',
+    message: `This will permanently delete ALL ${State.adminDept || ''} vendors and activity. Other departments are not affected. This cannot be undone.`,
     confirmText: 'Clear Everything',
     onConfirm: () => {
       DataStore.clearAll();
@@ -2275,7 +2309,7 @@ function exportVendorList() {
   const rows = vendors.map(v => cols.map(c => cell(c[1](v))).join(','));
   // BOM + CRLF so Excel opens UTF-8 (₹, names) and rows correctly
   const csv = '﻿' + [header, ...rows].join('\r\n');
-  downloadFile(csv, 'vendors_full_export.csv', 'text/csv;charset=utf-8;');
+  downloadFile(csv, `vendors_${(State.adminDept || 'all').toLowerCase()}_export.csv`, 'text/csv;charset=utf-8;');
   toast(`Exported ${vendors.length} vendors — all fields`, 'success');
 }
 // Full vendor report as a print-ready page → "Save as PDF" in the print dialog
@@ -2334,7 +2368,7 @@ function exportVendorsPDF() {
     .proj{margin-bottom:6px}
     @media print{ body{padding:0} }
   </style></head><body>
-    <div class="rhead"><h1>Vivo Vendor Onboarding &mdash; Vendor Report</h1>
+    <div class="rhead"><h1>Vivo Vendor Onboarding &mdash; ${esc(State.adminDept || 'All')} Vendor Report</h1>
     <p>Fangs Technology Pvt Ltd &middot; Generated ${esc(new Date().toLocaleString('en-IN'))} &middot; ${vendors.length} vendor(s)</p></div>
     ${vendors.map(vendorHtml).join('')}
   </body></html>`);
@@ -2347,6 +2381,7 @@ function exportAnalytics() {
   const vendors = DataStore.getAll();
   const report = {
     generated: new Date().toISOString(),
+    department: State.adminDept || 'All',
     totalVendors: vendors.length,
     approved: vendors.filter(v => v.status === 'approved').length,
     pending: vendors.filter(v => ['pending', 'submitted'].includes(v.status)).length,
@@ -2378,7 +2413,13 @@ function importVendors() {
         const data = JSON.parse(ev.target.result);
         const list = Array.isArray(data) ? data : (data.vendors || []);
         let count = 0;
-        list.forEach(v => { if (v.companyName) { if (!v.id) v.id = uid(); DataStore.save(v); count++; } });
+        list.forEach(v => {
+          if (v.companyName) {
+            if (!v.id) v.id = uid();
+            if (!DEPARTMENTS.includes(v.department)) v.department = State.adminDept || DEFAULT_DEPT;
+            DataStore.save(v); count++;
+          }
+        });
         toast(`Imported ${count} vendors`, 'success');
         navigate('vendors');
       } catch { toast('Invalid JSON file', 'error'); }
@@ -2509,6 +2550,7 @@ function init() {
         // Signed out — keep an in-progress vendor session, otherwise show the gate
         if (!document.body.classList.contains('mode-vendor')) {
           document.body.classList.remove('mode-admin');
+          if (Auth.mode === 'admin') { Auth.mode = null; State.adminDept = null; DataStore.unsubscribe(); }
           Auth.showLanding();
         }
       }
@@ -2519,7 +2561,9 @@ function init() {
 
   // Fallback: if Firebase is slow/unreachable, still show the landing gate
   setTimeout(() => {
-    if (!document.body.classList.contains('mode-admin') && !document.body.classList.contains('mode-vendor')) {
+    // (skip if a signed-in admin is on the department picker)
+    if (!document.body.classList.contains('mode-admin') && !document.body.classList.contains('mode-vendor') &&
+        $('#authAdminDept').style.display !== 'block') {
       Auth.showLanding();
     }
   }, 1500);

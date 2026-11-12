@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261112a" />
+  <link rel="stylesheet" href="style.css?v=20261112b" />
   <!-- Firebase bridge (connects the app to the database + admin login) -->
-  <script type="module" src="firebase-init.js?v=20261112a"></script>
+  <script type="module" src="firebase-init.js?v=20261112b"></script>
 </head>
 <body>
 
@@ -90,6 +90,38 @@
       </div>
     </div>
 
+    <!-- ADMIN DEPARTMENT SELECTION (after admin sign-in) -->
+    <div id="authAdminDept" style="display:none">
+      <button class="auth-back" onclick="Auth.logout()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+        Sign out
+      </button>
+      <h1 class="auth-title">Admin Dashboard</h1>
+      <p class="auth-subtitle">Choose the department you want to manage</p>
+      <div class="auth-roles">
+        <button class="auth-role-card" onclick="Auth.enterAdminDept('Marcom')">
+          <div class="auth-role-icon marcom">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          </div>
+          <div class="auth-role-title">Marcom</div>
+          <div class="auth-role-desc">Dashboard, vendor reviews, analytics and documents for Marcom vendors.</div>
+          <div class="auth-role-cta">Manage Marcom
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+          </div>
+        </button>
+        <button class="auth-role-card" onclick="Auth.enterAdminDept('Branding')">
+          <div class="auth-role-icon branding">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+          </div>
+          <div class="auth-role-title">Branding</div>
+          <div class="auth-role-desc">Dashboard, vendor reviews, analytics and documents for Branding vendors.</div>
+          <div class="auth-role-cta">Manage Branding
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+          </div>
+        </button>
+      </div>
+    </div>
+
     <!-- ADMIN LOGIN FORM -->
     <div id="authAdmin" style="display:none">
       <button class="auth-back" onclick="Auth.showLanding()">
@@ -133,6 +165,16 @@
     <div class="brand-text">
       <span class="brand-name">Vendor Onboarding Form</span>
       <span class="brand-sub">Fangs Technology</span>
+    </div>
+  </div>
+
+  <div class="sidebar-dept" onclick="Auth.showAdminDeptSelect()" title="Switch department">
+    <div class="sidebar-dept-label">Department</div>
+    <div class="sidebar-dept-row">
+      <span class="sidebar-dept-name" id="sidebarDept">—</span>
+      <span class="sidebar-dept-switch">Switch
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+      </span>
     </div>
   </div>
 
@@ -225,7 +267,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">Dashboard</h1>
-        <p class="page-sub">Vendor Management Overview — <span id="dashDate"></span></p>
+        <p class="page-sub"><strong id="dashDept"></strong> Vendor Management Overview — <span id="dashDate"></span></p>
       </div>
       <div class="page-actions">
         <button class="btn btn-secondary" onclick="exportVendorList()">
@@ -391,13 +433,6 @@
         <button class="filter-chip" data-filter="approved" onclick="setFilter('approved')">Approved</button>
         <button class="filter-chip" data-filter="rejected" onclick="setFilter('rejected')">Rejected</button>
         <button class="filter-chip" data-filter="blacklisted" onclick="setFilter('blacklisted')">Blacklisted</button>
-      </div>
-      <div class="filter-sort">
-        <select id="deptFilter" onchange="setDeptFilter(this.value)" title="Department">
-          <option value="all">All Departments</option>
-          <option value="Marcom">Marcom</option>
-          <option value="Branding">Branding</option>
-        </select>
       </div>
       <div class="filter-sort">
         <select onchange="sortVendors(this.value)">
@@ -594,6 +629,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-container" id="toastContainer"></div>
 
-<script src="script.js?v=20261112a"></script>
+<script src="script.js?v=20261112b"></script>
 </body>
 </html>

@@ -319,6 +319,30 @@ body {
 .brand-name { display: block; font-size: 14px; font-weight: 700; color: #fff; letter-spacing: -0.2px; line-height: 1.2; }
 .brand-sub { display: block; font-size: 10.5px; color: rgba(255,255,255,0.45); font-weight: 500; margin-top: 1px; }
 
+/* Department switcher (admin) */
+.sidebar-dept {
+  margin: 12px 12px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.10);
+  cursor: pointer;
+  transition: var(--transition);
+}
+.sidebar-dept:hover { background: rgba(255,255,255,0.11); border-color: rgba(96,165,250,0.5); }
+.sidebar-dept-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; color: rgba(255,255,255,0.4); }
+.sidebar-dept-row { display: flex; align-items: center; justify-content: space-between; margin-top: 3px; }
+.sidebar-dept-name { font-size: 15px; font-weight: 800; color: #fff; }
+.sidebar-dept-name.dept-marcom { color: #7dd3fc; }
+.sidebar-dept-name.dept-branding { color: #fdba74; }
+.sidebar-dept-switch { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; color: rgba(255,255,255,0.55); }
+.sidebar-dept-switch svg { width: 13px; height: 13px; }
+.sidebar.collapsed .sidebar-dept-label,
+.sidebar.collapsed .sidebar-dept-switch { display: none; }
+.sidebar.collapsed .sidebar-dept { margin: 10px 8px 0; padding: 8px 4px; text-align: center; }
+.sidebar.collapsed .sidebar-dept-row { justify-content: center; }
+.sidebar.collapsed .sidebar-dept-name { font-size: 11px; }
+
 /* ── vivo wordmark logo (overrides square logo sizing) ── */
 .vivo-logo { width: auto; display: block; }
 .auth-brand-logo .vivo-logo { height: 30px; color: #fff; }
