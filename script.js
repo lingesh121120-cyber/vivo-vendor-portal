@@ -17,11 +17,10 @@
    synchronous getAll()/get() API. Writes go to Firebase (and optimistically
    to the cache so the UI updates instantly). Vendor DRAFTS never touch the
    cloud — they stay in localStorage until the vendor hits Submit.
-   Activity log is a per-device admin convenience and stays local.
+   The admin activity log is shared by all admins (see logActivity).
 ═══════════════════════════════════════════════════════════════════════ */
 const DataStore = {
   DRAFT_KEY: 'vendoriq_draft',
-  ACTIVITY_KEY: 'vendoriq_activity',
   cache: [],
   _subscribed: false,
   _loaded: false, // true once the first vendor list has arrived
@@ -46,12 +45,18 @@ const DataStore = {
       Auth.denied = true; // message is shown once sign-out completes
       Auth.logout();
     });
+    window.FB.subscribeActivity(list => {
+      this.activity = list;
+      if (State.currentPage === 'dashboard') renderActivityTimeline();
+    });
   },
   unsubscribe() {
     this._subscribed = false;
     this._loaded = false;
     clearTimeout(TaxIndex.timer);
     this.cache = [];
+    this.activity = [];
+    showAllActivity = false;
     if (window.FB) window.FB.unsubscribeVendors();
   },
 
@@ -63,48 +68,58 @@ const DataStore = {
   get(id) { return this.cache.find(v => v.id === id); },
 
   // Admin create/update. Optimistically updates the cache, then writes to Firebase.
-  save(vendor) {
+  // Resolves true only once the server has accepted it.
+  async save(vendor) {
     vendor.updatedAt = Date.now();
     if (!vendor.createdAt) vendor.createdAt = Date.now();
     const idx = this.cache.findIndex(v => v.id === vendor.id);
     if (idx >= 0) this.cache[idx] = vendor; else this.cache.unshift(vendor);
-    if (window.FB) {
-      window.FB.setVendor(vendor.id, vendor)
-        .catch(e => toast('Could not save to cloud: ' + (e.code || e.message), 'error', 5000));
+    try {
+      await window.FB.setVendor(vendor.id, vendor);
+      return true;
+    } catch (e) {
+      this.cache = this.cache.filter(v => v !== vendor);
+      toast('Could not save to cloud: ' + (e.code || e.message), 'error', 5000);
+      return false;
     }
-    return vendor;
   },
-  remove(id) {
-    this.cache = this.cache.filter(v => v.id !== id);
-    if (window.FB) {
-      window.FB.removeVendor(id)
-        .catch(e => toast('Delete failed: ' + (e.code || e.message), 'error', 5000));
-      window.FB.removeVendorDocs(id).catch(() => {});
+  // Resolves true only once the server has deleted the vendor
+  async remove(id) {
+    try {
+      await window.FB.removeVendor(id);
+    } catch (e) {
+      toast('Delete failed: ' + (e.code || e.message), 'error', 5000);
+      return false;
     }
+    this.cache = this.cache.filter(v => v.id !== id);
+    window.FB.removeVendorDocs(id).catch(() => {});
+    return true;
   },
   // Admin "Clear all" — removes every vendor (and documents) in the CURRENT department only
   // Only ids already in a backup are passed in, so a brand-new registration is never lost
-  clearAll(backedUp) {
+  // Resolves to { deleted, failed } counts
+  async clearAll(backedUp) {
     const ids = this.getAll().map(v => v.id).filter(id => backedUp.includes(id));
-    this.cache = this.cache.filter(v => !ids.includes(v.id));
-    if (window.FB) ids.forEach(id => {
-      window.FB.removeVendor(id).catch(() => {});
+    const done = await Promise.all(ids.map(id => window.FB.removeVendor(id).then(() => {
       window.FB.removeVendorDocs(id).catch(() => {});
-    });
-    localStorage.removeItem(this.ACTIVITY_KEY);
+      return id;
+    }, () => null)));
+    this.cache = this.cache.filter(v => !done.includes(v.id));
+    const deleted = done.filter(Boolean).length;
+    return { deleted, failed: ids.length - deleted };
   },
 
-  // Activity log (per-device, local)
-  getActivity() {
-    try { return JSON.parse(localStorage.getItem(this.ACTIVITY_KEY)) || []; }
-    catch { return []; }
-  },
-  logActivity(text, icon = 'blue') {
-    const acts = this.getActivity();
-    acts.unshift({ text, icon, time: Date.now() });
-    localStorage.setItem(this.ACTIVITY_KEY, JSON.stringify(acts.slice(0, 50)));
-  },
-  clearActivity() { localStorage.removeItem(this.ACTIVITY_KEY); }
+  // Shared activity log: activity/<key>. Add-only for admins, enforced by the
+  // database rules, which also check the email and stamp the server time.
+  activity: [],
+  logActivity(action, vendor = '', note = '', dept = State.adminDept) {
+    if (Auth.mode !== 'admin' || !window.FB) return;
+    const entry = { action };
+    if (vendor) entry.vendor = String(vendor).slice(0, 500);
+    if (note) entry.note = String(note).slice(0, 500);
+    if (dept) entry.dept = dept;
+    window.FB.addActivity(entry).catch(e => console.warn('Activity not logged:', e.code || e.message));
+  }
 };
 
 // Keep the sidebar "pending" badge + notification dot in sync from any page
@@ -553,7 +568,10 @@ const AdminEdit = {
       fields.updatedAt = Date.now();
       await window.FB.updateVendor(id, fields, files);
       delete _docCache[id];
-      DataStore.logActivity(`Updated <strong>${esc(d.companyName)}</strong>`, 'primary');
+      // Which fields changed, never their values
+      const names = Object.keys(changes).filter(k => k !== 'documents').concat(Object.keys(files).length ? ['documents'] : [])
+        .map(k => k.replace(/([A-Z0-9]+)/g, ' $1').toLowerCase());
+      DataStore.logActivity('updated', d.companyName, names.join(', '), deptOf(d));
       toast('Changes saved', 'success');
       if (State.wizard.data === d) { this.discard(); navigate('vendors'); }
     } catch (e) {
@@ -992,26 +1010,62 @@ function renderRecentVendors(vendors) {
     </div>`).join('');
 }
 
+// action: [wording, colour]
+const ACTIVITY = {
+  registered: ['registered', 'success'],
+  approved: ['approved', 'success'],
+  pending: ['marked under review', 'primary'],
+  rejected: ['rejected', 'danger'],
+  blacklisted: ['blacklisted', 'danger'],
+  archived: ['archived', 'primary'],
+  updated: ['edited', 'primary'],
+  draft: ['saved as a draft', 'primary'],
+  duplicated: ['duplicated', 'primary'],
+  deleted: ['deleted', 'danger'],
+  cleared: ['Department vendors deleted', 'danger'],
+  backup: ['Full backup downloaded', 'success'],
+  restored: ['Backup restored', 'success'],
+  exported: ['Vendor list exported', 'primary']
+};
+let showAllActivity = false;
+// Logged admin actions plus vendor registrations (read from the vendors
+// themselves, because vendors are not allowed to write to the log)
+function activityItems() {
+  const dept = State.adminDept;
+  const logged = DataStore.activity.filter(a => a && Object.prototype.hasOwnProperty.call(ACTIVITY, a.action) && (!a.dept || a.dept === dept));
+  const registered = DataStore.getAll().filter(v => v.status !== 'draft' && v.createdAt)
+    .map(v => ({ action: 'registered', vendor: v.companyName, at: v.createdAt }));
+  return logged.concat(registered).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 200);
+}
+function toggleActivity() {
+  showAllActivity = !showAllActivity;
+  renderActivityTimeline();
+}
 function renderActivityTimeline() {
   const container = $('#activityTimeline');
-  const acts = DataStore.getActivity();
+  const acts = activityItems();
+  const btn = $('#activityToggle');
+  if (btn) {
+    btn.style.display = acts.length > 8 ? '' : 'none';
+    btn.textContent = showAllActivity ? 'Show less' : 'Show all';
+  }
   if (!acts.length) {
     container.innerHTML = `<div class="empty-state small"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><p>No recent activity</p></div>`;
     return;
   }
-  container.innerHTML = acts.slice(0, 8).map(a => `
+  container.classList.toggle('activity-all', showAllActivity);
+  container.innerHTML = acts.slice(0, showAllActivity ? acts.length : 8).map(a => {
+    const [wording, colour] = ACTIVITY[a.action];
+    const when = new Date(a.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+    return `
     <div class="activity-item">
-      <div class="activity-dot" style="background:var(--${a.icon === 'blue' ? 'primary' : a.icon})"></div>
+      <div class="activity-dot" style="background:var(--${colour})"></div>
       <div>
-        <div class="activity-text">${a.text}</div>
-        <div class="activity-time">${timeAgo(a.time)}</div>
+        <div class="activity-text">${a.vendor ? `<strong>${esc(a.vendor)}</strong> ` : ''}${wording}${a.note ? ` (${esc(a.note)})` : ''}</div>
+        <div class="activity-time" title="${esc(when)}">${timeAgo(a.at)}${a.by ? ' · ' + esc(a.by) : ''}</div>
       </div>
-    </div>`).join('');
-}
-function clearActivity() {
-  DataStore.clearActivity();
-  renderActivityTimeline();
-  toast('Activity cleared', 'info');
+    </div>`;
+  }).join('');
 }
 
 /* ═══════════════════ CHARTS (custom canvas, no libs) ═══════════════════ */
@@ -2283,7 +2337,7 @@ function saveDraft() {
   d.updatedAt = Date.now();
   window.FB.submitVendor(d.id, d, State.wizard.docFiles || {}, {})
     .then(() => {
-      DataStore.logActivity(`Draft saved for <strong>${esc(d.companyName)}</strong>`, 'primary');
+      DataStore.logActivity('draft', d.companyName, '', deptOf(d));
       toast('Draft saved. You can find it in Vendor Management.', 'success');
       if (State.wizard.data === d) { AdminEdit.discard(); navigate('vendors'); }
     })
@@ -2331,7 +2385,6 @@ async function submitVendor() {
   const filesToSave = State.wizard.docFiles || {};
   window.FB.submitVendor(d.id, d, filesToSave, isVendor ? { ...TaxIndex.entries(d), ...VendorStatus.entry(d) } : {})
     .then(() => {
-      DataStore.logActivity(`New vendor <strong>${esc(d.companyName)}</strong> submitted for review`, 'green');
       if (isVendor) {
         Drafts.clear(deptOf(d));
         const ref = $('#successRef');
@@ -2696,15 +2749,15 @@ async function applyVendorStatus(id, status, reason) {
   now.updatedAt = at;
   now.statusLog = { ...now.statusLog, [key]: entry };
   TaxIndex.sync(); // vendors see the new status straight away
-  const verb = { approved: 'approved', rejected: 'rejected', pending: 'marked under review', blacklisted: 'blacklisted', archived: 'archived' }[status];
-  DataStore.logActivity(`<strong>${esc(now.companyName)}</strong> ${verb}`, status === 'approved' ? 'green' : status === 'rejected' ? 'danger' : 'primary');
+  const verb = ACTIVITY[status][0];
+  DataStore.logActivity(status, now.companyName, '', deptOf(now));
   toast(`${now.companyName} ${verb}`, REASON_STATUSES.includes(status) ? 'warning' : 'success');
   updateSidebarBadges();
   if ($('#vendorProfileModal').classList.contains('open')) openVendorProfile(id); // refresh
   if (State.currentPage === 'vendors') renderVendors();
   if (State.currentPage === 'dashboard') renderDashboard();
 }
-function duplicateVendor(id) {
+async function duplicateVendor(id) {
   const v = DataStore.get(id);
   if (!v) return;
   const copy = JSON.parse(JSON.stringify(v));
@@ -2713,8 +2766,8 @@ function duplicateVendor(id) {
   copy.status = 'draft';
   delete copy.createdAt;
   delete copy.statusLog; // the history belongs to the original
-  DataStore.save(copy);
-  DataStore.logActivity(`Duplicated <strong>${esc(v.companyName)}</strong>`, 'primary');
+  if (!await DataStore.save(copy)) return;
+  DataStore.logActivity('duplicated', v.companyName, '', deptOf(v));
   toast('Vendor duplicated', 'success');
   closeVendorProfile();
   navigate('vendors');
@@ -2790,9 +2843,9 @@ function confirmDeleteVendor(id) {
     title: `Delete ${v.companyName}?`,
     message: 'This will permanently remove the vendor and all associated data. It can only be brought back from a backup made earlier (Settings → Download full backup).',
     confirmText: 'Delete Vendor',
-    onConfirm: () => {
-      DataStore.remove(id);
-      DataStore.logActivity(`Deleted vendor <strong>${esc(v.companyName)}</strong>`, 'danger');
+    onConfirm: async () => {
+      if (!await DataStore.remove(id)) return;
+      DataStore.logActivity('deleted', v.companyName, '', deptOf(v));
       toast('Vendor deleted', 'info');
       closeVendorProfile();
       if (State.currentPage === 'vendors') renderVendors();
@@ -2814,8 +2867,10 @@ function confirmClearData() {
       const saved = await Backup.download();
       if (!saved) { toast('Nothing was deleted, because the backup did not finish.', 'warning', 7000); return; }
       if (State.adminDept !== dept) return; // switched department meanwhile
-      DataStore.clearAll(saved);
-      toast(`All ${dept} vendors deleted. Keep the backup file to restore them.`, 'info', 7000);
+      const { deleted, failed } = await DataStore.clearAll(saved);
+      if (deleted) DataStore.logActivity('cleared', '', `${deleted} vendors`, dept);
+      if (failed) toast(`Deleted ${deleted}. Could not delete ${failed}, please try again.`, 'error', 7000);
+      else toast(`All ${dept} vendors deleted. Keep the backup file to restore them.`, 'info', 7000);
       navigate('dashboard');
     }
   });
@@ -2963,6 +3018,7 @@ function exportVendorList() {
   // BOM + CRLF so Excel opens UTF-8 (₹, names) and rows correctly
   const csv = '﻿' + [header, ...rows].join('\r\n');
   downloadFile(csv, `vendors_${(State.adminDept || 'all').toLowerCase()}_export.csv`, 'text/csv;charset=utf-8;');
+  DataStore.logActivity('exported', '', `CSV, ${vendors.length} vendors`);
   toast(`Exported ${vendors.length} vendors — all fields`, 'success');
 }
 // Full vendor report as a print-ready page → "Save as PDF" in the print dialog
@@ -3028,6 +3084,7 @@ function exportVendorsPDF() {
   </body></html>`);
   w.document.close();
   setTimeout(() => w.print(), 500);
+  DataStore.logActivity('exported', '', `PDF, ${vendors.length} vendors`);
   toast('Opening report — choose "Save as PDF" in the print dialog', 'info', 5000);
 }
 
@@ -3109,7 +3166,7 @@ const Backup = {
       const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}`;
       downloadFile(JSON.stringify({ type: 'vivo-vendor-backup', version: 1, createdAt: now.getTime(), vendors, vendorDocs }), `vendor-backup_${stamp}.json`, 'application/json');
       try { localStorage.setItem(this.LAST_KEY, String(now.getTime())); } catch (e) {}
-      DataStore.logActivity(`Backup downloaded: ${vendors.length} vendors, ${files} documents`, 'green');
+      DataStore.logActivity('backup', '', `${vendors.length} vendors, ${files} documents`, null);
       toast(`Backup downloaded: ${vendors.length} vendors and ${files} documents.${missing ? ` ${missing} listed document(s) were never stored, so they are not in it.` : ''}`, 'success', 7000);
       return vendors.map(v => v.id);
     } catch (e) {
@@ -3191,7 +3248,7 @@ const Backup = {
     }
     this.busy = false;
     this.renderStatus();
-    if (ok) DataStore.logActivity(`Restored ${ok} vendors from a backup`, 'green');
+    if (ok) DataStore.logActivity('restored', '', `${ok} vendors`, null);
     if (failed.length) toast(`Restored ${ok}. Could not restore ${failed.length}: ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? '…' : ''}`, 'error', 9000);
     else toast(`Restored ${ok} vendor${ok === 1 ? '' : 's'}`, 'success', 5000);
   }
@@ -3270,9 +3327,6 @@ function seedDemoData() {
     all.push(v);
     localStorage.setItem(DataStore.KEY, JSON.stringify(all));
   });
-  DataStore.logActivity('Portal initialized with sample vendors', 'primary');
-  DataStore.logActivity('<strong>Frame Fusion Studios</strong> approved', 'green');
-  DataStore.logActivity('<strong>Lens & Light Media</strong> marked under review', 'primary');
 }
 
 /* ═══════════════════ KEYBOARD SHORTCUTS ═══════════════════ */

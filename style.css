@@ -837,6 +837,8 @@ canvas { width: 100% !important; }
   margin-top: 5px;
   flex-shrink: 0;
 }
+.activity-all { max-height: 420px; overflow-y: auto; }
+.activity-text, .activity-time { overflow-wrap: anywhere; }
 .activity-text { color: var(--text2); line-height: 1.5; }
 .activity-text strong { color: var(--text); }
 .activity-time { font-size: 11px; color: var(--text3); margin-top: 2px; }

@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261224i" />
+  <link rel="stylesheet" href="style.css?v=20261224j" />
   <!-- Firebase bridge (connects the app to the database + admin login) -->
-  <script type="module" src="firebase-init.js?v=20261224i"></script>
+  <script type="module" src="firebase-init.js?v=20261224j"></script>
 </head>
 <body>
 
@@ -406,7 +406,7 @@
       <div class="glass-card">
         <div class="card-header">
           <h3>Activity Timeline</h3>
-          <button class="text-btn" onclick="clearActivity()">Clear</button>
+          <button class="text-btn" id="activityToggle" onclick="toggleActivity()" style="display:none">Show all</button>
         </div>
         <div id="activityTimeline">
           <div class="empty-state small">
@@ -678,6 +678,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-container" id="toastContainer"></div>
 
-<script src="script.js?v=20261224i"></script>
+<script src="script.js?v=20261224j"></script>
 </body>
 </html>

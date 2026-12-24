@@ -11,7 +11,8 @@ import {
   setPersistence, browserSessionPersistence
 } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-auth.js";
 import {
-  getDatabase, ref, set, remove, onValue, get, update
+  getDatabase, ref, set, remove, onValue, get, update,
+  push, query, orderByKey, limitToLast, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-database.js";
 
 const firebaseConfig = {
@@ -32,6 +33,7 @@ const db = getDatabase(app);
 setPersistence(auth, browserSessionPersistence).catch(() => {});
 
 let vendorsUnsub = null;
+let activityUnsub = null;
 
 // Small API surface used by script.js (a classic, non-module script).
 window.FB = {
@@ -81,7 +83,20 @@ window.FB = {
       cb(Object.keys(val).map(k => ({ ...val[k], id: k })));
     }, err => { console.error('Vendor read failed:', err); if (onDenied) onDenied(err); });
   },
-  unsubscribeVendors: () => { if (vendorsUnsub) { vendorsUnsub(); vendorsUnsub = null; } }
+  unsubscribeVendors: () => {
+    if (vendorsUnsub) { vendorsUnsub(); vendorsUnsub = null; }
+    if (activityUnsub) { activityUnsub(); activityUnsub = null; }
+  },
+
+  // Shared admin activity log (add-only). Email and time are checked by the rules.
+  addActivity: (entry) => set(push(ref(db, 'activity')), {
+    ...entry, by: auth.currentUser ? auth.currentUser.email : '', at: serverTimestamp()
+  }),
+  subscribeActivity: (cb) => {
+    activityUnsub = onValue(query(ref(db, 'activity'), orderByKey(), limitToLast(200)),
+      snap => cb(Object.values(snap.val() || {})),
+      err => console.warn('Activity log not available:', err.code || err.message));
+  }
 };
 
 window.FB_READY = true;
