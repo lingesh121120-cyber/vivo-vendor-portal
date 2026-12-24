@@ -8,7 +8,8 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-app.js";
 import {
   getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged,
-  setPersistence, browserSessionPersistence
+  setPersistence, browserSessionPersistence,
+  EmailAuthProvider, reauthenticateWithCredential, updatePassword
 } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-auth.js";
 import {
   getDatabase, ref, set, remove, onValue, get, update,
@@ -41,6 +42,13 @@ window.FB = {
   signOut: () => signOut(auth),
   onAuth: (cb) => onAuthStateChanged(auth, cb),
   currentUser: () => auth.currentUser,
+  // Firebase checks the current password before accepting a new one
+  changePassword: async (current, next) => {
+    const user = auth.currentUser;
+    if (!user) throw { code: 'auth/no-current-user' };
+    await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, current));
+    await updatePassword(user, next);
+  },
 
   // Write the full vendor object at vendors/<id>
   setVendor: (id, obj) => set(ref(db, 'vendors/' + id), obj),

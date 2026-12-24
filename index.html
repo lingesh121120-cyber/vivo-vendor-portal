@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261224j" />
+  <link rel="stylesheet" href="style.css?v=20261224k" />
   <!-- Firebase bridge (connects the app to the database + admin login) -->
-  <script type="module" src="firebase-init.js?v=20261224j"></script>
+  <script type="module" src="firebase-init.js?v=20261224k"></script>
 </head>
 <body>
 
@@ -579,25 +579,17 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">Settings</h1>
-        <p class="page-sub">Configure portal preferences</p>
+        <p class="page-sub">Your account, password and backups</p>
       </div>
     </div>
     <div class="settings-grid">
       <div class="glass-card settings-card">
-        <h3>Organization</h3>
-        <div class="form-group">
-          <label>Organization Name</label>
-          <input type="text" value="Fangs Technology Pvt Ltd" class="form-input" />
+        <h3>Your Account</h3>
+        <div class="settings-row"><span class="info-label">Signed in as</span><strong id="settingsEmail">—</strong></div>
+        <div class="settings-row"><span class="info-label">Department</span><strong id="settingsDept">—</strong></div>
+        <div class="settings-actions">
+          <button class="btn btn-secondary" onclick="Auth.logout()">Log Out</button>
         </div>
-        <div class="form-group">
-          <label>Portal Title</label>
-          <input type="text" value="Vendor Management Portal" class="form-input" />
-        </div>
-        <div class="form-group">
-          <label>Admin Email</label>
-          <input type="email" value="admin@fangstechnology.in" class="form-input" />
-        </div>
-        <button class="btn btn-primary">Save Changes</button>
       </div>
       <div class="glass-card settings-card">
         <h3>Data Management</h3>
@@ -611,17 +603,25 @@
         </div>
       </div>
       <div class="glass-card settings-card">
-        <h3>Admin Panel</h3>
-        <p class="text-muted">Admin-only controls for portal management.</p>
-        <div class="form-group">
-          <label>Current Password</label>
-          <input type="password" class="form-input" placeholder="••••••••" />
-        </div>
-        <div class="form-group">
-          <label>New Password</label>
-          <input type="password" class="form-input" placeholder="••••••••" />
-        </div>
-        <button class="btn btn-primary">Update Password</button>
+        <h3>Change Password</h3>
+        <p class="text-muted">This changes the password for the account you are signed in with. Anyone else using the same login will need the new password.</p>
+        <form id="passwordForm" onsubmit="PasswordForm.submit(event)" novalidate>
+          <input type="text" id="pwUser" autocomplete="username" hidden />
+          <div class="form-group">
+            <label for="pwCurrent">Current Password</label>
+            <input type="password" class="form-input" id="pwCurrent" autocomplete="current-password" />
+          </div>
+          <div class="form-group">
+            <label for="pwNew">New Password</label>
+            <input type="password" class="form-input" id="pwNew" autocomplete="new-password" placeholder="At least 10 characters" />
+          </div>
+          <div class="form-group">
+            <label for="pwRepeat">Repeat New Password</label>
+            <input type="password" class="form-input" id="pwRepeat" autocomplete="new-password" />
+          </div>
+          <div class="auth-error" id="pwError" role="alert"></div>
+          <button type="submit" class="btn btn-primary" id="pwBtn">Update Password</button>
+        </form>
       </div>
     </div>
   </main>
@@ -678,6 +678,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-container" id="toastContainer"></div>
 
-<script src="script.js?v=20261224j"></script>
+<script src="script.js?v=20261224k"></script>
 </body>
 </html>

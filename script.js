@@ -261,6 +261,7 @@ const Auth = {
 
   logout() {
     const wasAdmin = this.mode === 'admin';
+    PasswordForm.reset();
     Drafts.save(); // vendor leaving: keep what they have typed
     State.wizard = { step: 0, maxStep: 0, editingId: null, data: {} };
     State.adminDept = null;
@@ -280,6 +281,60 @@ const Auth = {
 };
 
 // Translate Firebase auth error codes into plain English
+/* ═══════════════════ SETTINGS: ACCOUNT & PASSWORD ═══════════════════ */
+const PasswordForm = {
+  MIN: 10,
+  busy: false,
+  reset() {
+    $('#passwordForm').reset();
+    $('#pwError').textContent = '';
+  },
+  // '' when the form is fine, otherwise what to fix
+  problem(current, next, repeat) {
+    if (!current) return 'Enter your current password.';
+    if (next.length < this.MIN) return `The new password needs at least ${this.MIN} characters.`;
+    if (next === current) return 'The new password must be different from the current one.';
+    if (next !== repeat) return 'The two new passwords do not match.';
+    return '';
+  },
+  async submit(e) {
+    e.preventDefault();
+    if (this.busy) return;
+    const current = $('#pwCurrent').value, next = $('#pwNew').value;
+    const err = $('#pwError'), btn = $('#pwBtn');
+    err.textContent = this.problem(current, next, $('#pwRepeat').value);
+    if (err.textContent) return;
+    if (!window.FB) { err.textContent = 'Still connecting to the server. Try again in a moment.'; return; }
+    this.busy = true;
+    btn.disabled = true;
+    btn.textContent = 'Updating…';
+    try {
+      await window.FB.changePassword(current, next);
+      this.reset();
+      toast('Password changed. Use the new one next time you log in.', 'success', 6000);
+    } catch (ex) {
+      const code = (ex && ex.code) || '';
+      err.textContent = /invalid-credential|wrong-password/.test(code) ? 'Your current password is not correct.'
+        : /weak-password|password-does-not-meet/.test(code) ? 'That password is too weak. Try a longer one.'
+        : /too-many-requests|network/.test(code) ? friendlyAuthError(ex)
+        : /no-current-user|token-expired|user-/.test(code) ? 'Your login has expired. Log out, log in and try again.'
+        : 'The password was not changed. Please try again.';
+    } finally {
+      this.busy = false;
+      btn.disabled = false;
+      btn.textContent = 'Update Password';
+    }
+  }
+};
+function renderSettings() {
+  const user = window.FB && window.FB.currentUser();
+  const email = (user && user.email) || '';
+  $('#settingsEmail').textContent = email || '—';
+  $('#settingsDept').textContent = State.adminDept || '—';
+  $('#pwUser').value = email;
+  Backup.renderStatus();
+}
+
 function friendlyAuthError(err) {
   const code = (err && err.code) || '';
   if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found'))
@@ -869,6 +924,7 @@ function navigate(page) {
     AdminEdit.leave(() => navigate(page));
     return;
   }
+  if (State.currentPage === 'settings') PasswordForm.reset(); // never leave typed passwords behind
   State.currentPage = page;
   $$('.page').forEach(p => p.classList.remove('active'));
   const target = $('#page-' + page);
@@ -884,7 +940,8 @@ function navigate(page) {
   if (page === 'analytics') renderAnalytics();
   if (page === 'documents') renderDocuments();
   if (page === 'onboarding') initWizard();
-  if (page === 'dashboard' || page === 'settings') Backup.renderStatus();
+  if (page === 'dashboard') Backup.renderStatus();
+  if (page === 'settings') renderSettings();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
