@@ -56,6 +56,21 @@
       }
     },
 
+    "vendorStatus": {
+      ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)",
+
+      "$pan": {
+        "$mobile": {
+          ".read": true,
+
+          "$dept": {
+            ".write": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)) || (!data.exists() && newData.val() === 'received' && !root.child('taxIndex').child($dept).child('pan').child($pan).exists() && newData.parent().parent().parent().parent().child('taxIndex').child($dept).child('pan').child($pan).exists())",
+            ".validate": "($dept === 'Marcom' || $dept === 'Branding') && $pan.matches(/^[A-Z]{5}[0-9]{4}[A-Z]$/) && $mobile.matches(/^[6-9][0-9]{9}$/) && newData.isString() && newData.val().matches(/^(received|review|approved|declined|closed)$/)"
+          }
+        }
+      }
+    },
+
     "vendorDocs": {
       ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)",
 

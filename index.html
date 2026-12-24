@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261224f" />
+  <link rel="stylesheet" href="style.css?v=20261224g" />
   <!-- Firebase bridge (connects the app to the database + admin login) -->
-  <script type="module" src="firebase-init.js?v=20261224f"></script>
+  <script type="module" src="firebase-init.js?v=20261224g"></script>
 </head>
 <body>
 
@@ -55,6 +55,32 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
           </div>
         </button>
+      </div>
+      <button class="auth-status-link" type="button" onclick="Auth.showStatusCheck()">Already registered? <span>Check your status</span></button>
+    </div>
+
+    <!-- STATUS CHECK (registered vendors) -->
+    <div id="authStatus" style="display:none">
+      <button class="auth-back" onclick="Auth.showLanding()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+        Back
+      </button>
+      <div class="auth-login-card">
+        <h2 class="auth-login-title">Check Your Status</h2>
+        <p class="auth-login-sub">Enter the PAN and primary contact mobile number from your registration</p>
+        <form id="statusForm" onsubmit="VendorStatus.check(event)">
+          <div class="form-group" style="margin-bottom:14px">
+            <label for="statusPan">PAN Number</label>
+            <input class="form-input" type="text" id="statusPan" maxlength="20" placeholder="10-character PAN" autocomplete="off" />
+          </div>
+          <div class="form-group" style="margin-bottom:6px">
+            <label for="statusMobile">Mobile Number</label>
+            <input class="form-input" type="tel" id="statusMobile" maxlength="20" placeholder="10-digit mobile number" autocomplete="off" />
+          </div>
+          <div class="auth-error" id="statusError" role="alert"></div>
+          <button type="submit" class="btn btn-primary w-full" id="statusBtn" style="justify-content:center;margin-top:14px">Check status</button>
+        </form>
+        <div id="statusResult" aria-live="polite"></div>
       </div>
     </div>
 
@@ -609,6 +635,7 @@
       <h1>Registration Submitted!</h1>
       <p>Thank you for registering with <strong>Fangs Technology Pvt Ltd</strong>. Your details have been received and will be reviewed by our management team. We'll get in touch with you shortly.</p>
       <div class="vendor-success-ref" id="successRef"></div>
+      <p>To check your status later, choose <strong>Check your status</strong> on the first page and enter your PAN and primary mobile number.</p>
       <div class="vendor-success-actions">
         <button class="btn btn-primary" onclick="Auth.startNewVendorRegistration()">Register Another Vendor</button>
         <button class="btn btn-secondary" onclick="Auth.logout()">Exit Portal</button>
@@ -647,6 +674,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-container" id="toastContainer"></div>
 
-<script src="script.js?v=20261224f"></script>
+<script src="script.js?v=20261224g"></script>
 </body>
 </html>

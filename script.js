@@ -146,27 +146,35 @@ const Auth = {
     m ? sessionStorage.setItem(this.MODE_KEY, m) : sessionStorage.removeItem(this.MODE_KEY);
   },
 
+  // Show one screen of the welcome gate and hide the others
+  showPanel(id) {
+    ['authLanding', 'authDept', 'authAdminDept', 'authAdmin', 'authStatus'].forEach(p => {
+      const el = $('#' + p);
+      if (el) el.style.display = p === id ? 'block' : 'none';
+    });
+  },
   showLanding() {
-    $('#authLanding').style.display = 'block';
-    $('#authDept').style.display = 'none';
-    $('#authAdminDept').style.display = 'none';
-    $('#authAdmin').style.display = 'none';
+    this.showPanel('authLanding');
     $('#authError').textContent = '';
+  },
+  // Registered vendors: check the status of their registration
+  showStatusCheck() {
+    this.showPanel('authStatus');
+    $('#statusForm').reset();
+    $('#statusError').textContent = '';
+    $('#statusResult').innerHTML = '';
+    setTimeout(() => $('#statusPan').focus(), 100);
   },
   // Vendor Registration → choose department (Marcom / Branding)
   showDeptSelect() {
-    $('#authLanding').style.display = 'none';
-    $('#authAdmin').style.display = 'none';
-    $('#authDept').style.display = 'block';
+    this.showPanel('authDept');
     DEPARTMENTS.forEach(dept => {
       const cta = $('#deptCta' + dept);
       if (cta) cta.textContent = Drafts.load(dept) ? 'Continue your saved draft' : `Register with ${dept}`;
     });
   },
   showAdminLogin() {
-    $('#authLanding').style.display = 'none';
-    $('#authDept').style.display = 'none';
-    $('#authAdmin').style.display = 'block';
+    this.showPanel('authAdmin');
     $('#authError').textContent = '';
     setTimeout(() => $('#adminUser').focus(), 100);
   },
@@ -216,10 +224,7 @@ const Auth = {
   showAdminDeptSelect() {
     document.body.classList.remove('mode-admin');
     $('#vendorProfileModal').classList.remove('open');
-    $('#authLanding').style.display = 'none';
-    $('#authDept').style.display = 'none';
-    $('#authAdmin').style.display = 'none';
-    $('#authAdminDept').style.display = 'block';
+    this.showPanel('authAdminDept');
   },
 
   enterAdminDept(dept, silent) {
@@ -270,6 +275,57 @@ function friendlyAuthError(err) {
   return 'Sign-in failed. Please try again.';
 }
 
+/* ═══════════════════ VENDOR STATUS CHECK ═══════════════════
+   vendorStatus/<PAN>/<primary mobile>/<department> = one word from PUBLIC.
+   Vendors look up their own entry; both numbers must match. Names, notes and
+   the exact internal status (e.g. blacklisted) are never stored there. */
+const VendorStatus = {
+  PUBLIC: { submitted: 'received', pending: 'review', approved: 'approved', rejected: 'declined', blacklisted: 'declined', archived: 'closed' },
+  LABELS: {
+    received: ['Received', 'badge-submitted', 'We have your registration. Our team has not started the review yet.'],
+    review: ['Under review', 'badge-pending', 'Our team is reviewing your registration.'],
+    approved: ['Approved', 'badge-approved', 'Your registration is approved. Our team will contact you when there is work for you.'],
+    declined: ['Not approved', 'badge-rejected', 'Your registration was not approved. Please contact the Vivo team for details.'],
+    closed: ['Closed', 'badge-archived', 'This registration is no longer active. Please contact the Vivo team for details.']
+  },
+  mobile: m => String(m || '').replace(/\D/g, '').slice(-10),
+  key(pan, mobile) {
+    const p = TaxIndex.clean(pan);
+    return Validators.pan(p) && Validators.phone(mobile) ? `vendorStatus/${p}/${this.mobile(mobile)}` : null;
+  },
+  entry(v) {
+    const k = this.key(v.panNumber, v.mobile);
+    return k && this.PUBLIC[v.status] ? { [`${k}/${deptOf(v)}`]: this.PUBLIC[v.status] } : {};
+  },
+
+  async check(e) {
+    e.preventDefault();
+    const pan = $('#statusPan').value, mobile = $('#statusMobile').value;
+    const err = $('#statusError'), out = $('#statusResult'), btn = $('#statusBtn');
+    out.innerHTML = '';
+    if (!Validators.pan(TaxIndex.clean(pan))) { err.textContent = 'Enter a valid 10-character PAN.'; return; }
+    if (!Validators.phone(mobile)) { err.textContent = 'Enter a valid 10-digit mobile number.'; return; }
+    if (!window.FB) { err.textContent = 'Still connecting to the server. Try again in a moment.'; return; }
+    err.textContent = '';
+    btn.disabled = true;
+    btn.textContent = 'Checking…';
+    try {
+      const found = await window.FB.getVendorStatus(this.key(pan, mobile)) || {};
+      const rows = DEPARTMENTS.filter(d => this.LABELS[found[d]]);
+      if (!rows.length) err.textContent = 'No registration found for this PAN and mobile number. Use the primary contact mobile number from your registration.';
+      out.innerHTML = rows.map(d => {
+        const [label, badge, text] = this.LABELS[found[d]];
+        return `<div class="status-result"><div class="status-result-head"><strong>${d}</strong><span class="badge ${badge}">${label}</span></div><p>${text}</p></div>`;
+      }).join('');
+    } catch (x) {
+      err.textContent = 'Could not check right now. Please check your internet and try again.';
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Check status';
+    }
+  }
+};
+
 /* ═══════════════════ DUPLICATE PAN / GST CHECK ═══════════════════
    taxIndex/<department>/<pan|gst>/<number> = vendor id.
    Vendors cannot read the vendor list, so they look up one exact number here.
@@ -310,7 +366,8 @@ const TaxIndex = {
     return this.isTaken(key, value);
   },
 
-  // Admin side: keep the index matching the vendor list (edits, deletes, imports)
+  // Admin side: keep the PAN/GST index and the vendor status lookup matching
+  // the vendor list (status changes, edits, deletes, restores)
   syncSoon() {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.sync(), 1500);
@@ -319,23 +376,29 @@ const TaxIndex = {
     if (!DataStore._subscribed || !window.FB) return;
     try {
       const have = {};
-      const tree = await window.FB.getTaxIndex();
-      Object.keys(tree).forEach(d => Object.keys(tree[d]).forEach(t => Object.keys(tree[d][t]).forEach(n => {
-        have[`taxIndex/${d}/${t}/${n}`] = tree[d][t][n];
-      })));
+      const [taxIndex, vendorStatus] = await Promise.all([window.FB.getTaxIndex(), window.FB.getAllVendorStatus()]);
+      const flatten = (node, path) => Object.keys(node).forEach(k => {
+        if (node[k] && typeof node[k] === 'object') flatten(node[k], `${path}/${k}`);
+        else have[`${path}/${k}`] = node[k];
+      });
+      flatten(taxIndex, 'taxIndex');
+      flatten(vendorStatus, 'vendorStatus');
       if (!DataStore._subscribed) return; // signed out while loading
       const want = {};
       DataStore.cache.filter(v => v.status !== 'draft')
         .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
-        .forEach(v => Object.keys(this.entries(v)).forEach(p => {
-          // Two records already share a number: keep the current owner, else the oldest
-          if (!want[p] || have[p] === v.id) want[p] = v.id;
-        }));
+        .forEach(v => {
+          Object.keys(this.entries(v)).forEach(p => {
+            // Two records already share a number: keep the current owner, else the oldest
+            if (!want[p] || have[p] === v.id) want[p] = v.id;
+          });
+          Object.assign(want, VendorStatus.entry(v)); // newest registration wins
+        });
       const changes = {};
       Object.keys(want).forEach(p => { if (have[p] !== want[p]) changes[p] = want[p]; });
       Object.keys(have).forEach(p => { if (!want[p]) changes[p] = null; });
-      if (Object.keys(changes).length) await window.FB.updateTaxIndex(changes);
-    } catch (e) { console.warn('PAN/GST index not updated:', e.code || e.message); }
+      if (Object.keys(changes).length) await window.FB.updateLookups(changes);
+    } catch (e) { console.warn('Vendor lookups not updated:', e.code || e.message); }
   }
 };
 
@@ -2174,7 +2237,7 @@ async function submitVendor() {
 
   // Write to Firebase (vendor = unauthenticated create; admin = authenticated write)
   const filesToSave = State.wizard.docFiles || {};
-  window.FB.submitVendor(d.id, d, filesToSave, isVendor ? TaxIndex.entries(d) : {})
+  window.FB.submitVendor(d.id, d, filesToSave, isVendor ? { ...TaxIndex.entries(d), ...VendorStatus.entry(d) } : {})
     .then(() => {
       DataStore.logActivity(`New vendor <strong>${esc(d.companyName)}</strong> submitted for review`, 'green');
       if (isVendor) {
@@ -2492,6 +2555,7 @@ function setVendorStatus(id, status) {
   if (!v) return;
   v.status = status;
   DataStore.save(v);
+  TaxIndex.sync(); // vendors see the new status straight away
   const verb = { approved: 'approved', rejected: 'rejected', pending: 'marked under review', blacklisted: 'blacklisted', archived: 'archived' }[status];
   DataStore.logActivity(`<strong>${esc(v.companyName)}</strong> ${verb}`, status === 'approved' ? 'green' : status === 'rejected' ? 'danger' : 'primary');
   toast(`${v.companyName} ${verb}`, status === 'rejected' || status === 'blacklisted' ? 'warning' : 'success');
@@ -3103,7 +3167,8 @@ function init() {
         if (!document.body.classList.contains('mode-vendor')) {
           document.body.classList.remove('mode-admin');
           if (Auth.mode === 'admin') { Auth.mode = null; State.adminDept = null; DataStore.unsubscribe(); }
-          Auth.showLanding();
+          // (don't interrupt a vendor who has already opened one of these screens)
+          if (!['#authDept', '#authStatus'].some(id => $(id) && $(id).style.display === 'block')) Auth.showLanding();
           if (Auth.denied) {
             Auth.denied = false;
             Auth.showAdminLogin();
@@ -3120,7 +3185,7 @@ function init() {
   setTimeout(() => {
     // (skip if someone has already moved on to a login or department screen)
     if (!document.body.classList.contains('mode-admin') && !document.body.classList.contains('mode-vendor') &&
-        !['#authAdminDept', '#authAdmin', '#authDept'].some(id => $(id).style.display === 'block')) {
+        !['#authAdminDept', '#authAdmin', '#authDept', '#authStatus'].some(id => $(id) && $(id).style.display === 'block')) {
       Auth.showLanding();
     }
   }, 1500);

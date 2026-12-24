@@ -116,6 +116,11 @@ body:not(.mode-admin):not(.mode-vendor) .fab { display: none; }
   transition: color 0.2s;
 }
 .auth-back:hover { color: #fff; }
+.auth-status-link { display: block; margin: 22px auto 0; padding: 8px 12px; background: none; border: 0; font: inherit; font-size: 14px; color: rgba(255,255,255,0.75); cursor: pointer; }
+.auth-status-link span { color: #fff; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.status-result { margin-top: 16px; padding: 14px 16px; border-radius: var(--radius-sm); background: #fff; color: #0f172a; text-align: left; }
+.status-result-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.status-result p { margin-top: 8px; font-size: 13.5px; line-height: 1.5; }
 .auth-back svg { width: 18px; height: 18px; }
 .auth-login-card {
   max-width: 400px;

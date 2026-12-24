@@ -43,9 +43,10 @@ window.FB = {
   // Write the full vendor object at vendors/<id>
   setVendor: (id, obj) => set(ref(db, 'vendors/' + id), obj),
   // New submission: vendor + documents saved together, so it either all works or none does
-  // taxEntries reserves the PAN/GST, so a duplicate makes the whole submission fail
-  submitVendor: (id, obj, docs, taxEntries) => {
-    const changes = { ['vendors/' + id]: obj, ...taxEntries };
+  // lookups reserves the PAN/GST (a duplicate makes the whole submission fail)
+  // and adds the entry vendors use to check their status
+  submitVendor: (id, obj, docs, lookups) => {
+    const changes = { ['vendors/' + id]: obj, ...lookups };
     Object.keys(docs || {}).forEach(k => { changes['vendorDocs/' + id + '/' + k] = docs[k]; });
     return update(ref(db), changes);
   },
@@ -60,7 +61,10 @@ window.FB = {
   // PAN/GST duplicate index. Vendors may only look up one exact number.
   getTaxOwner: (path) => get(ref(db, path)).then(s => s.val()),
   getTaxIndex: () => get(ref(db, 'taxIndex')).then(s => s.val() || {}),
-  updateTaxIndex: (changes) => update(ref(db), changes),
+  // Status check: needs the exact PAN and mobile number
+  getVendorStatus: (path) => get(ref(db, path)).then(s => s.val()),
+  getAllVendorStatus: () => get(ref(db, 'vendorStatus')).then(s => s.val() || {}),
+  updateLookups: (changes) => update(ref(db), changes),
 
   // Live listener: cb receives the full vendor array on every change
   subscribeVendors: (cb, onDenied) => {
