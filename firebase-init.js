@@ -50,6 +50,13 @@ window.FB = {
     Object.keys(docs || {}).forEach(k => { changes['vendorDocs/' + id + '/' + k] = docs[k]; });
     return update(ref(db), changes);
   },
+  // Admin edit: only the changed fields, plus any new files, saved together
+  updateVendor: (id, fields, docs) => {
+    const changes = {};
+    Object.keys(fields).forEach(k => { changes['vendors/' + id + '/' + k] = fields[k]; });
+    Object.keys(docs || {}).forEach(k => { changes['vendorDocs/' + id + '/' + k] = docs[k]; });
+    return update(ref(db), changes);
+  },
   removeVendor: (id) => remove(ref(db, 'vendors/' + id)),
 
   // Document files (base64) live separately under vendorDocs/<id>, loaded on demand.

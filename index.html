@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261224g" />
+  <link rel="stylesheet" href="style.css?v=20261224h" />
   <!-- Firebase bridge (connects the app to the database + admin login) -->
-  <script type="module" src="firebase-init.js?v=20261224g"></script>
+  <script type="module" src="firebase-init.js?v=20261224h"></script>
 </head>
 <body>
 
@@ -494,7 +494,7 @@
       <div class="page-actions">
         <button class="btn btn-ghost" onclick="saveDraft()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-          Save Draft
+          <span id="saveDraftLabel">Save Draft</span>
         </button>
         <button class="btn btn-ghost text-red" onclick="cancelOnboarding()">Cancel</button>
       </div>
@@ -674,6 +674,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-container" id="toastContainer"></div>
 
-<script src="script.js?v=20261224g"></script>
+<script src="script.js?v=20261224h"></script>
 </body>
 </html>

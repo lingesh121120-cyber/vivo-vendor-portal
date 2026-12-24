@@ -493,6 +493,81 @@ const Drafts = {
 window.addEventListener('pagehide', () => Drafts.save());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') Drafts.save(); });
 
+/* ═══════════════════ ADMIN EDITS ═══════════════════
+   Changes stay in the form until the admin clicks Save. Only the fields that
+   were changed are written, so two admins working on the same vendor do not
+   undo each other's work, and the vendor's status is left alone. */
+const AdminEdit = {
+  saving: false,
+  empty: x => x === undefined || x === null || x === '' || (typeof x === 'object' && !Object.keys(x).length),
+
+  // { field: new value }, with null for a field that was cleared
+  changes() {
+    const now = State.wizard.data || {}, before = State.wizard.original || {};
+    const out = {};
+    new Set([...Object.keys(before), ...Object.keys(now)]).forEach(k => {
+      if (['id', 'status', 'department', 'createdAt', 'updatedAt'].includes(k)) return;
+      const a = this.empty(before[k]) ? null : before[k];
+      const b = this.empty(now[k]) ? null : now[k];
+      if (JSON.stringify(a) !== JSON.stringify(b)) out[k] = b;
+    });
+    return out;
+  },
+  dirty() {
+    return Auth.mode === 'admin' && !!State.wizard.data && !!State.wizard.data.id &&
+      (Object.keys(State.wizard.docFiles || {}).length > 0 || Object.keys(this.changes()).length > 0);
+  },
+  discard() {
+    State.wizard = { step: 0, maxStep: 0, editingId: null, data: {}, docFiles: {} };
+  },
+  // Ask before losing unsaved changes, then run next()
+  leave(next) {
+    if (!this.dirty()) { this.discard(); next(); return; }
+    showConfirm({
+      icon: '⚠️',
+      title: 'Discard your changes?',
+      message: `Changes to ${State.wizard.data.companyName || 'this vendor'} have not been saved.`,
+      confirmText: 'Discard changes',
+      onConfirm: () => { this.discard(); next(); }
+    });
+  },
+
+  async save() {
+    const { editingId: id, data: d, docFiles } = State.wizard;
+    if (!id || this.saving) return;
+    if (!DataStore.get(id)) { toast('This vendor was deleted by someone else, so it cannot be saved.', 'error', 6000); return; }
+    if (!(d.companyName || '').trim()) { toast('Company name is required', 'error'); return; }
+    const bad = [...document.querySelectorAll('#wizardContent .field-error.visible')].find(e => !this.empty(d[e.dataset.error]));
+    if (bad) { toast('Please fix this first: ' + bad.textContent, 'error', 5000); return; }
+    const changes = this.changes();
+    const files = { ...docFiles };
+    if (!Object.keys(changes).length && !Object.keys(files).length) { toast('No changes to save', 'info'); return; }
+    if (!window.FB) { toast('Still connecting to the server. Try again in a moment.', 'error'); return; }
+
+    this.saving = true;
+    try {
+      // Each document on its own, so files added by someone else meanwhile stay
+      const fields = {};
+      Object.keys(changes).forEach(k => { if (k !== 'documents') fields[k] = changes[k]; });
+      Object.keys(files).forEach(k => { fields['documents/' + k] = d.documents[k]; });
+      fields.updatedAt = Date.now();
+      await window.FB.updateVendor(id, fields, files);
+      delete _docCache[id];
+      DataStore.logActivity(`Updated <strong>${esc(d.companyName)}</strong>`, 'primary');
+      toast('Changes saved', 'success');
+      if (State.wizard.data === d) { this.discard(); navigate('vendors'); }
+    } catch (e) {
+      toast('Could not save, your changes are still here: ' + (e.code || e.message), 'error', 7000);
+    } finally {
+      this.saving = false;
+    }
+  }
+};
+// Closing or reloading the page with unsaved admin changes
+window.addEventListener('beforeunload', e => {
+  if (AdminEdit.dirty()) { e.preventDefault(); e.returnValue = ''; }
+});
+
 function startFreshWizard(dept = DEFAULT_DEPT) {
   State.wizard = { step: 0, maxStep: 0, editingId: null, data: { id: uid(), status: 'draft', department: dept, projects: [] }, docFiles: {} };
 }
@@ -762,6 +837,11 @@ function toast(message, type = 'success', duration = 3200) {
 function navigate(page) {
   // Vendors are restricted to the registration wizard + success screen only
   if (Auth.mode === 'vendor' && !['onboarding', 'vendorSuccess'].includes(page)) {
+    return;
+  }
+  // Admin leaving a form with unsaved changes
+  if (State.currentPage === 'onboarding' && page !== 'onboarding' && AdminEdit.dirty()) {
+    AdminEdit.leave(() => navigate(page));
     return;
   }
   State.currentPage = page;
@@ -1457,7 +1537,11 @@ function initWizard() {
     State.wizard.maxStep = 0;
   }
   Drafts.renderBanner();
-  $('#wizardTitle').textContent = `Vendor Onboarding — ${deptOf(State.wizard.data)}`;
+  const editing = State.wizard.editingId;
+  $('#wizardTitle').textContent = editing ? `Editing ${State.wizard.original.companyName}` : `Vendor Onboarding — ${deptOf(State.wizard.data)}`;
+  $('#wizardSub').textContent = editing ? 'Nothing changes until you click Save Changes' : 'Complete all 10 steps to register a new vendor';
+  const saveLabel = $('#saveDraftLabel');
+  if (saveLabel) saveLabel.textContent = editing ? 'Save Changes' : 'Save Draft';
   renderWizardSteps();
   renderWizardStep();
 }
@@ -1503,7 +1587,7 @@ function nextStep() {
     State.wizard.maxStep = Math.max(State.wizard.maxStep || 0, State.wizard.step);
     renderWizardSteps();
     renderWizardStep();
-    toast('Progress autosaved', 'info', 1500);
+    if (Auth.mode === 'vendor') toast('Progress autosaved', 'info', 1500);
   }
 }
 function prevStep() {
@@ -1532,9 +1616,11 @@ function renderWizardStep() {
       ${State.wizard.step > 0 ? `<button class="btn btn-ghost" onclick="prevStep()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg> Previous</button>` : ''}
     </div>
     <div>
-      ${isLast
+      ${isLast && State.wizard.editingId
+        ? `<button class="btn btn-primary" onclick="AdminEdit.save()">Save Changes <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg></button>`
+        : isLast
         ? `<button class="btn btn-primary" onclick="submitVendor()">Submit Vendor <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg></button>`
-        : `<button class="btn btn-primary" onclick="nextStep()">Save & Continue <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></button>`}
+        : `<button class="btn btn-primary" onclick="nextStep()">${Auth.mode === 'vendor' ? 'Save & Continue' : 'Next'} <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></button>`}
     </div>
   </div></div>`;
 
@@ -2104,8 +2190,8 @@ function saveCurrentStepData(validate = false) {
       return false;
     }
   }
-  // Persist draft to store
-  persistDraft();
+  // Vendors autosave in their own browser. Admin changes wait for Save.
+  if (Auth.mode === 'vendor') Drafts.save();
   return true;
 }
 
@@ -2172,30 +2258,29 @@ function markExtraErrors(stepId) {
   return first;
 }
 
-function persistDraft() {
-  const d = State.wizard.data;
-  if (!d.status) d.status = 'draft';
-  if (Auth.mode === 'admin') {
-    // Admin editing an existing vendor — persist to the cloud
-    DataStore.save({ ...d });
-  } else {
-    // Vendor registration draft stays on this device only until Submit
-    return Drafts.save();
-  }
-  return true;
-}
 
 function saveDraft() {
   if (Auth.mode === 'vendor') {
     if (!Drafts.hasContent(State.wizard.data)) toast('Nothing to save yet. Fill in a few details first.', 'info');
-    else if (!persistDraft()) toast('This browser could not save your draft. Please finish and submit without closing this page.', 'error', 7000);
+    else if (!Drafts.save()) toast('This browser could not save your draft. Please finish and submit without closing this page.', 'error', 7000);
     else toast(`Draft saved in this browser. To continue later, choose Vendor Registration, then ${deptOf(State.wizard.data)}.${Object.keys(State.wizard.data.documents || {}).length ? ' You will need to attach your documents again.' : ''}`, 'success', 7000);
     return;
   }
-  saveCurrentStepData();
-  persistDraft();
-  DataStore.logActivity(`Draft saved for <strong>${esc(State.wizard.data.companyName || 'new vendor')}</strong>`, 'primary');
-  toast('Draft saved successfully', 'success');
+  if (State.wizard.editingId) { AdminEdit.save(); return; }
+  // New vendor typed in by an admin: stored as a draft, then edited like any other vendor
+  const d = State.wizard.data;
+  if (!(d.companyName || '').trim()) { toast('Enter the company name first', 'error'); return; }
+  if (!window.FB) { toast('Still connecting to the server. Try again in a moment.', 'error'); return; }
+  d.status = 'draft';
+  d.createdAt = d.createdAt || Date.now();
+  d.updatedAt = Date.now();
+  window.FB.submitVendor(d.id, d, State.wizard.docFiles || {}, {})
+    .then(() => {
+      DataStore.logActivity(`Draft saved for <strong>${esc(d.companyName)}</strong>`, 'primary');
+      toast('Draft saved. You can find it in Vendor Management.', 'success');
+      if (State.wizard.data === d) { AdminEdit.discard(); navigate('vendors'); }
+    })
+    .catch(e => toast('Could not save the draft: ' + (e.code || e.message), 'error', 6000));
 }
 
 async function submitVendor() {
@@ -2259,17 +2344,13 @@ async function submitVendor() {
 }
 
 function cancelOnboarding() {
-  const isVendor = Auth.mode === 'vendor';
+  if (Auth.mode !== 'vendor') { AdminEdit.leave(() => navigate('vendors')); return; }
   showConfirm({
     icon: '⚠️',
-    title: isVendor ? 'Exit registration?' : 'Discard this vendor?',
-    message: isVendor ? 'What you have filled in stays saved in this browser, so you can continue later. Attached documents are not saved.' : 'Unsaved changes to this onboarding will be lost.',
-    confirmText: isVendor ? 'Exit' : 'Discard',
-    onConfirm: () => {
-      if (isVendor) { Auth.logout(); return; }
-      State.wizard = { step: 0, editingId: null, data: {} };
-      navigate('dashboard');
-    }
+    title: 'Exit registration?',
+    message: 'What you have filled in stays saved in this browser, so you can continue later. Attached documents are not saved.',
+    confirmText: 'Exit',
+    onConfirm: () => Auth.logout()
   });
 }
 
@@ -2277,7 +2358,7 @@ function editVendor(id) {
   const v = DataStore.get(id);
   if (!v) return;
   // Admin editing an existing vendor may jump between any step freely
-  State.wizard = { step: 0, maxStep: WIZARD_STEPS.length - 1, editingId: id, data: JSON.parse(JSON.stringify(v)), docFiles: {} };
+  State.wizard = { step: 0, maxStep: WIZARD_STEPS.length - 1, editingId: id, data: JSON.parse(JSON.stringify(v)), original: JSON.parse(JSON.stringify(v)), docFiles: {} };
   closeVendorProfile();
   navigate('onboarding');
   toast(`Editing ${v.companyName}`, 'info');
