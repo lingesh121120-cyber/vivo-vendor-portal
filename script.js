@@ -294,8 +294,89 @@ const WIZARD_STEPS = [
   { id: 'declaration', num: 10, label: 'Declaration', heading: 'Vendor Declaration', desc: 'Final confirmation and submission.' }
 ];
 
+// Branding vendors answer different questions on these steps
+const BRANDING_STEPS = {
+  technical: { label: 'Production', heading: 'Production & Materials', desc: 'Services, machines, materials and production capacity.' },
+  creative: { label: 'Installation', heading: 'Installation & Service', desc: 'Coverage, installation team, delivery and after-sales support.' }
+};
+const isBranding = v => deptOf(v) === 'Branding';
+function stepDef(i) {
+  const s = WIZARD_STEPS[i];
+  return isBranding(State.wizard.data) && BRANDING_STEPS[s.id] ? { ...s, ...BRANDING_STEPS[s.id] } : s;
+}
+
+/* Every Branding-only question, in one place. Drives the form, the admin
+   profile, and the CSV/PDF exports: [key, label, type, options or placeholder].
+   A NEW KEY MUST ALSO BE ADDED TO database.rules.json or submissions fail. */
+const YES_NO = ['Yes', 'No'];
+const BRANDING_FIELDS = {
+  technical: [
+    ['Services & Materials', [
+      ['brandingServices', 'Services Offered', 'tags'],
+      ['signageTypes', 'Signage / Display Types', 'tags'],
+      ['materials', 'Materials You Work With', 'tags']
+    ]],
+    ['Machines & Capacity', [
+      ['printingMachines', 'Printing Machines', 'tags'],
+      ['fabricationMachines', 'Fabrication Machines', 'tags'],
+      ['productionSetup', 'Production Setup', 'select', ['Fully in-house', 'Partly outsourced', 'Fully outsourced']],
+      ['workshopArea', 'Workshop / Factory Area', 'text', 'e.g. 3000 sq ft'],
+      ['maxPrintWidth', 'Maximum Print Width', 'text', 'e.g. 10 ft'],
+      ['dailyCapacity', 'Daily Production Capacity', 'text', 'e.g. 5000 sq ft per day']
+    ]],
+    ['Design & Quality', [
+      ['designTeam', 'In-house Design Team?', 'radio', YES_NO],
+      ['samplesProvided', 'Can Provide Samples Before Production?', 'radio', YES_NO]
+    ]]
+  ],
+  creative: [
+    ['Coverage & Team', [
+      ['coverageAreas', 'Areas You Can Cover', 'tags'],
+      ['installationTeam', 'Installation Team Size', 'number', 'Number of people'],
+      ['storesAtOnce', 'Stores You Can Handle at the Same Time', 'number', 'e.g. 10'],
+      ['siteRecce', 'Do You Do Site Visits & Measurements?', 'radio', YES_NO],
+      ['ownTransport', 'Own Transport Vehicle?', 'radio', YES_NO],
+      ['nightWork', 'Can Install at Night / in Malls?', 'radio', YES_NO],
+      ['heightSafety', 'Safety Equipment for Work at Height?', 'radio', YES_NO],
+      ['electricalWork', 'Can Do Electrical Work for Lit Boards?', 'radio', YES_NO]
+    ]],
+    ['Delivery', [
+      ['turnaroundTime', 'Usual Delivery Time', 'text', 'e.g. 3-5 days'],
+      ['urgentDelivery', 'Urgent Delivery Capability', 'select', ['6 hrs', '12 hrs', '24 hrs', '48 hrs', 'Not available']],
+      ['weekendAvailability', 'Weekend Availability?', 'radio', YES_NO]
+    ]],
+    ['Support & Communication', [
+      ['warrantyPeriod', 'Warranty Period', 'text', 'e.g. 1 year on LED boards'],
+      ['maintenanceSupport', 'Repair / Maintenance After Installation?', 'radio', YES_NO],
+      ['communicationPlatform', 'Communication Platform', 'select', ['WhatsApp', 'Email', 'Phone', 'Slack', 'Telegram', 'Multiple']],
+      ['responseTime', 'Response Time', 'text', 'e.g. Within 2 hours'],
+      ['uniqueStrengths', 'What Makes You Different?', 'textarea', 'e.g. Own factory, fast installation, multi-city team']
+    ]]
+  ]
+};
+const brandingFieldList = () => Object.values(BRANDING_FIELDS).flat().flatMap(([, fields]) => fields);
+function renderBrandingStep(stepId, d) {
+  const field = ([key, label, type, opt]) =>
+    type === 'tags' ? tagField(key, label, d)
+      : type === 'select' ? selectField(key, label, d, opt, true)
+      : type === 'radio' ? radioField(key, label, d, opt)
+      : type === 'textarea' ? textareaField(key, label, d, true, opt)
+      : textField(key, label, d, true, type, opt);
+  return BRANDING_FIELDS[stepId].map(([title, fields]) => `
+      <div class="form-section">
+        <div class="form-section-title">${title}</div>
+        <div class="form-grid">${fields.map(field).join('')}</div>
+      </div>`).join('');
+}
+
 // Preset tag suggestions for technical capability
 const TAG_PRESETS = {
+  brandingServices: ['In-store branding', 'Shop front boards', 'Flex & vinyl printing', 'Fabrication', 'Display counters', 'Kiosks', 'Event branding', 'Vehicle branding', 'Outdoor hoardings', 'Installation'],
+  signageTypes: ['LED sign boards', 'ACP boards', '3D letters', 'Backlit boards', 'Glow sign boards', 'Neon signs', 'Standees', 'Posters', 'Danglers', 'Window graphics'],
+  materials: ['Flex', 'Vinyl', 'One way vision', 'Sunboard', 'Foam board', 'ACP', 'Acrylic', 'MDF / Plywood', 'MS / GI metal', 'Stainless steel', 'Fabric'],
+  printingMachines: ['Eco-solvent printer', 'Solvent flex printer', 'UV flatbed printer', 'UV roll-to-roll printer', 'Latex printer', 'Digital offset press', 'Screen printing', 'Outsourced'],
+  fabricationMachines: ['CNC router', 'Laser cutter', 'Vinyl cutter', 'Lamination machine', 'Welding machine', 'Channel letter bender', 'Vacuum forming', 'Outsourced'],
+  coverageAreas: ['All Tamil Nadu', 'Chennai', 'Coimbatore', 'Madurai', 'Trichy', 'Salem', 'Tirunelveli', 'Vellore', 'Erode', 'Thanjavur', 'Puducherry'],
   primaryCamera: ['Sony FX3', 'Sony FX6', 'Sony A7S III', 'Canon R5', 'Canon C70', 'RED Komodo', 'Blackmagic 6K', 'Nikon Z9'],
   backupCamera: ['Sony A7 IV', 'Canon R6', 'Panasonic GH6', 'Sony FX30', 'Blackmagic Pocket'],
   lens: ['Sony G Master', 'Canon RF', 'Sigma Art', 'Zeiss', 'Tamron', 'Samyang Cine', 'DZOFilm'],
@@ -321,12 +402,23 @@ const DOC_CHECKLIST = [
   { id: 'bankStatement', name: 'Bank Passbook / Statement', type: 'pdf', required: false },
   { id: 'nda', name: 'Signed NDA', type: 'pdf', required: false },
   { id: 'compliance', name: 'Compliance Declaration', type: 'pdf', required: false },
-  { id: 'droneLicense', name: 'Drone License', type: 'pdf', required: false }
+  { id: 'droneLicense', name: 'Drone License', type: 'pdf', required: false, dept: 'Marcom' },
+  { id: 'factoryLicense', name: 'Factory / Trade License', type: 'pdf', required: false, dept: 'Branding' },
+  { id: 'labourLicense', name: 'Labour License (PF / ESI)', type: 'pdf', required: false, dept: 'Branding' },
+  { id: 'insurance', name: 'Insurance (Workmen / Public Liability)', type: 'pdf', required: false, dept: 'Branding' },
+  { id: 'safetyCert', name: 'Electrical / Safety Certificate', type: 'pdf', required: false, dept: 'Branding' },
+  { id: 'workPhotos', name: 'Photos of Completed Work', type: 'img', required: false, dept: 'Branding' }
 ];
+// Checklist for one vendor: shared documents plus their department's own
+// (and anything already uploaded, so no file is ever hidden)
+const docsFor = v => DOC_CHECKLIST.filter(d => !d.dept || d.dept === deptOf(v) || (v.documents || {})[d.id]);
 
 // Fields a vendor may leave blank. They are still format-validated IF filled in.
 // (Documents are handled separately and are all optional.)
 const OPTIONAL_KEYS = new Set(['gstNumber']);
+// Branding vendors often have no online portfolio
+const BRANDING_OPTIONAL = new Set(['portfolioLink']);
+const isOptional = key => OPTIONAL_KEYS.has(key) || (isBranding(State.wizard.data) && BRANDING_OPTIONAL.has(key));
 
 /* ═══════════════════ UTILITIES ═══════════════════ */
 const $ = sel => document.querySelector(sel);
@@ -352,7 +444,8 @@ function safeUrl(url) {
    their shape. Forces every field to the type the admin screens expect;
    returns null if the record cannot be used. */
 const VENDOR_ID_RE = /^v_[a-z0-9]{8,30}$/;
-const TAG_KEYS = ['primaryCamera', 'backupCamera', 'lens', 'lighting', 'audio', 'editingSoftware', 'aiTools', 'motionGraphics', 'colourGrading'];
+const TAG_KEYS = ['primaryCamera', 'backupCamera', 'lens', 'lighting', 'audio', 'editingSoftware', 'aiTools', 'motionGraphics', 'colourGrading',
+  'brandingServices', 'signageTypes', 'materials', 'printingMachines', 'fabricationMachines', 'coverageAreas'];
 const PROJECT_KEYS = ['brand', 'link', 'status', 'startDate', 'endDate', 'description'];
 function normalizeVendor(raw) {
   if (!raw || typeof raw !== 'object' || !VENDOR_ID_RE.test(raw.id)) return null;
@@ -832,7 +925,7 @@ function drawScoreDistChart(vendors) {
 function drawEquipmentChart(vendors) {
   const counts = {};
   vendors.forEach(v => {
-    (v.primaryCamera || []).concat(v.editingSoftware || []).forEach(t => { counts[t] = (counts[t] || 0) + 1; });
+    (isBranding(v) ? (v.printingMachines || []).concat(v.fabricationMachines || []) : (v.primaryCamera || []).concat(v.editingSoftware || [])).forEach(t => { counts[t] = (counts[t] || 0) + 1; });
   });
   const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 8);
   if (!top.length) { drawBarChart('equipmentChart', ['No data'], [0], '#14b8a6'); return; }
@@ -902,8 +995,43 @@ function drawDonut(ctx, w, h, col, entries) {
 }
 
 /* ═══════════════════ VENDOR SCORING ENGINE (Admin only) ═══════════════════ */
+function brandingBreakdown(v) {
+  const n = key => (v[key] || []).filter(t => t !== 'Outsourced').length;
+  const yes = (key, pts) => v[key] === 'Yes' ? pts : 0;
+  const clients = (v.majorClients || '').split(/[,\n]/).filter(x => x.trim()).length;
+  const setup = { 'Fully in-house': 4, 'Partly outsourced': 2 }[v.productionSetup] || 0;
+  const urgent = v.urgentDelivery && v.urgentDelivery !== 'Not available';
+  const team = parseInt(v.installationTeam) || 0;
+  const areas = (v.coverageAreas || []).includes('All Tamil Nadu') ? 3 : Math.min(3, n('coverageAreas') * 0.75);
+  return [
+    ['Years of Experience', Math.min(12, (parseInt(v.yearsExperience) || 0) * 1.2)],
+    ['Production Capability', Math.min(12, setup + (n('printingMachines') + n('fabricationMachines')) * 1.6)],
+    ['Services & Materials', Math.min(10, (n('brandingServices') + n('signageTypes') + n('materials')) * 0.8)],
+    ['Client Portfolio', Math.min(10, clients * 1.2 + (v.projects || []).length * 1.5)],
+    ['Document Completion', Math.round(docCompletionPct(v) * 0.15)],
+    ['Communication', (v.communicationPlatform ? 4 : 0) + (v.responseTime ? 4 : 0)],
+    ['Delivery Speed', (urgent ? 4 : 0) + yes('weekendAvailability', 2) + yes('nightWork', 2)],
+    ['Installation & Coverage', Math.min(3, team * 0.5) + areas + yes('ownTransport', 1) + yes('siteRecce', 1)],
+    ['Quality & Support', yes('samplesProvided', 2) + yes('maintenanceSupport', 2) + yes('heightSafety', 2) + yes('designTeam', 1) + yes('electricalWork', 1)],
+    ['Commercial Fit', (v.rateCard === 'Yes' ? 3 : 0) + (v.paymentTerms ? 3 : 0) + (v.rateDetails ? 3 : 0)]
+  ];
+}
+
 function computeScore(v) {
   if (!v || v.status === 'draft') return { total: 0, grade: '', risk: '', breakdown: [] };
+  const b = isBranding(v) ? brandingBreakdown(v) : marcomBreakdown(v);
+  const total = Math.round(b.reduce((a, x) => a + x[1], 0));
+  let grade, risk;
+  if (total >= 85) { grade = 'A+'; risk = 'Excellent'; }
+  else if (total >= 72) { grade = 'A'; risk = 'Good'; }
+  else if (total >= 58) { grade = 'B+'; risk = 'Good'; }
+  else if (total >= 42) { grade = 'B'; risk = 'Average'; }
+  else { grade = 'C'; risk = 'Needs Improvement'; }
+
+  return { total, grade, risk, breakdown: b };
+}
+
+function marcomBreakdown(v) {
   const b = [];
 
   // Years of experience (max 12)
@@ -956,16 +1084,7 @@ function computeScore(v) {
   if (v.paymentTerms) comm2 += 3;
   if (v.productionCost) comm2 += 3;
   b.push(['Commercial Fit', comm2]);
-
-  const total = Math.round(b.reduce((a, x) => a + x[1], 0));
-  let grade, risk;
-  if (total >= 85) { grade = 'A+'; risk = 'Excellent'; }
-  else if (total >= 72) { grade = 'A'; risk = 'Good'; }
-  else if (total >= 58) { grade = 'B+'; risk = 'Good'; }
-  else if (total >= 42) { grade = 'B'; risk = 'Average'; }
-  else { grade = 'C'; risk = 'Needs Improvement'; }
-
-  return { total, grade, risk, breakdown: b };
+  return b;
 }
 function gradeClass(grade) {
   return { 'A+': 'score-aplus', 'A': 'score-a', 'B+': 'score-bplus', 'B': 'score-b', 'C': 'score-c' }[grade] || 'score-b';
@@ -1110,7 +1229,7 @@ function initWizard() {
 function renderWizardSteps() {
   const list = $('#wizardStepsList');
   const maxStep = State.wizard.maxStep || 0;
-  list.innerHTML = WIZARD_STEPS.map((s, i) => {
+  list.innerHTML = WIZARD_STEPS.map((_, i) => stepDef(i)).map((s, i) => {
     const locked = i > maxStep && i !== State.wizard.step;
     return `
     <div class="wizard-step-item ${i === State.wizard.step ? 'active' : ''} ${i < State.wizard.step ? 'completed' : ''} ${locked ? 'locked' : ''}" onclick="goToStep(${i})">
@@ -1161,7 +1280,7 @@ function prevStep() {
 }
 
 function renderWizardStep() {
-  const step = WIZARD_STEPS[State.wizard.step];
+  const step = stepDef(State.wizard.step);
   const content = $('#wizardContent');
   const d = State.wizard.data;
   let html = `<div class="wizard-step-content active">
@@ -1190,6 +1309,8 @@ function renderWizardStep() {
 
 // Field renderers per step
 function renderStepFields(stepId, d) {
+  const branding = isBranding(d);
+  if (branding && BRANDING_FIELDS[stepId]) return renderBrandingStep(stepId, d);
   switch (stepId) {
     case 'company': return `
       <div class="form-grid">
@@ -1197,7 +1318,7 @@ function renderStepFields(stepId, d) {
         ${textField('brandName', 'Brand Name', d, true)}
         ${selectField('businessType', 'Type of Business', d, ['Proprietorship', 'Partnership', 'Private Limited', 'LLP', 'Public Limited', 'Others'], true)}
         ${textField('yearEstablished', 'Year of Establishment', d, true, 'number', 'e.g. 2018')}
-        ${textareaField('natureOfServices', 'Nature of Services', d, true, 'e.g. Video Production, Photography, Post-Production')}
+        ${textareaField('natureOfServices', 'Nature of Services', d, true, branding ? 'e.g. In-store branding, Signage, Flex printing, Fabrication' : 'e.g. Video Production, Photography, Post-Production')}
       </div>`;
 
     case 'contact': {
@@ -1252,7 +1373,7 @@ function renderStepFields(stepId, d) {
       <div class="form-grid">
         ${textField('yearsExperience', 'Years of Experience', d, true, 'number')}
         ${textField('teamSize', 'Team Size', d, true, 'number')}
-        ${textField('portfolioLink', 'Portfolio / Showreel Link', d, false, 'url', 'https://')}
+        ${textField('portfolioLink', branding ? 'Portfolio / Work Photos Link' : 'Portfolio / Showreel Link', d, false, 'url', 'https://')}
       </div>
       <div class="form-grid" style="margin-top:16px">
         ${textareaField('majorClients', 'Major Clients / Brands', d, false, 'Comma-separated list of past clients')}
@@ -1332,9 +1453,10 @@ function renderStepFields(stepId, d) {
 
     case 'commercial': return `
       <div class="pricing-cards">
-        ${priceCard('productionCost', 'Production Cost', '(incl. GST)')}
-        ${priceCard('travelCharges', 'Travel Charges', 'per project')}
+        ${priceCard('productionCost', branding ? 'Typical Cost per Store' : 'Production Cost', '(incl. GST)')}
+        ${priceCard('travelCharges', branding ? 'Transport & Installation' : 'Travel Charges', branding ? 'per store' : 'per project')}
       </div>
+      ${branding ? `<div class="form-grid" style="margin-bottom:16px">${textareaField('rateDetails', 'Your Rates per sq ft', d, true, 'e.g. Flex ₹12, Vinyl ₹35, ACP board ₹250, LED board ₹850')}</div>` : ''}
       <div class="form-grid">
         ${radioField('rateCard', 'Rate Card Attached?', d, ['Yes', 'No'])}
         ${radioField('gstIncluded', 'GST Included in Pricing?', d, ['Yes', 'No'])}
@@ -1376,7 +1498,7 @@ function renderStepFields(stepId, d) {
         <p>Attach whatever you have — nothing here is mandatory. Supports PDF, DOCX, JPG, PNG, ZIP.</p>
       </div>
       <div class="doc-checklist">
-        ${DOC_CHECKLIST.map(doc => docItem(doc, d)).join('')}
+        ${docsFor(d).map(doc => docItem(doc, d)).join('')}
       </div>`;
 
     case 'declaration': return `
@@ -1403,7 +1525,7 @@ function renderStepFields(stepId, d) {
    render a required asterisk and data-required flag. ── */
 function textField(key, label, d, req, type = 'text', placeholder = '') {
   const val = d[key] !== undefined ? esc(d[key]) : '';
-  const required = !OPTIONAL_KEYS.has(key);
+  const required = !isOptional(key);
   return `<div class="form-group ${['natureOfServices', 'officeAddress'].includes(key) ? 'full' : ''}">
     <label>${label}${required ? '<span class="req">*</span>' : ' <span class="opt-tag">(optional)</span>'}</label>
     <input class="form-input" type="${type}" maxlength="500" data-key="${key}" value="${val}" placeholder="${esc(placeholder)}"
@@ -1413,7 +1535,7 @@ function textField(key, label, d, req, type = 'text', placeholder = '') {
 }
 function textareaField(key, label, d, req, placeholder = '') {
   const val = d[key] !== undefined ? esc(d[key]) : '';
-  const required = !OPTIONAL_KEYS.has(key);
+  const required = !isOptional(key);
   return `<div class="form-group full">
     <label>${label}${required ? '<span class="req">*</span>' : ' <span class="opt-tag">(optional)</span>'}</label>
     <textarea class="form-textarea" maxlength="5000" data-key="${key}" placeholder="${esc(placeholder)}"
@@ -1422,7 +1544,7 @@ function textareaField(key, label, d, req, placeholder = '') {
   </div>`;
 }
 function selectField(key, label, d, options, req) {
-  const required = !OPTIONAL_KEYS.has(key);
+  const required = !isOptional(key);
   return `<div class="form-group">
     <label>${label}${required ? '<span class="req">*</span>' : ' <span class="opt-tag">(optional)</span>'}</label>
     <select class="form-select" data-key="${key}" onchange="updateField('${key}', this.value, this)" ${required ? 'data-required="1"' : ''}>
@@ -1765,10 +1887,10 @@ function markExtraErrors(stepId) {
     }
   };
 
+  $$('#wizardContent [data-tagkey]').forEach(el => tagErr(el.dataset.tagkey));
+  $$('#wizardContent [data-radiokey]').forEach(el => radioErr(el.dataset.radiokey));
+
   switch (stepId) {
-    case 'contact':
-      ['hasWebsite', 'hasInstagram', 'hasYoutube'].forEach(radioErr);
-      break;
     case 'business': {
       const projects = d.projects || [];
       if (!projects.length) {
@@ -1778,7 +1900,7 @@ function markExtraErrors(stepId) {
         if (!first) first = cont;
       } else {
         projects.forEach((p, i) => {
-          const missing = !p.brand || !p.link || !p.status || !p.startDate || !p.description ||
+          const missing = !p.brand || (!p.link && !isBranding(d)) || !p.status || !p.startDate || !p.description ||
             (p.status === 'Already Worked' && !p.endDate);
           if (missing) {
             const row = document.querySelectorAll('#projectsContainer .project-row')[i];
@@ -1789,16 +1911,6 @@ function markExtraErrors(stepId) {
       }
       break;
     }
-    case 'technical':
-      ['primaryCamera', 'backupCamera', 'lens', 'lighting', 'audio', 'editingSoftware', 'aiTools', 'motionGraphics', 'colourGrading'].forEach(tagErr);
-      ['rawFootage', 'editableFiles'].forEach(radioErr);
-      break;
-    case 'creative':
-      ['weekendAvailability', 'tightDeadline'].forEach(radioErr);
-      break;
-    case 'commercial':
-      ['rateCard', 'gstIncluded'].forEach(radioErr);
-      break;
     case 'documents':
       // Documents are optional — a vendor uploads whatever they have.
       // Nothing here blocks progression to the declaration step.
@@ -1928,7 +2040,7 @@ function renderProjects() {
       </div>
       <div class="form-grid form-grid-2">
         <div class="form-group"><label>Brand Name</label><input class="form-input" maxlength="500" value="${esc(p.brand)}" oninput="updateProject(${i},'brand',this.value)" /></div>
-        <div class="form-group"><label>Project Link</label><input class="form-input" maxlength="500" value="${esc(p.link)}" oninput="updateProject(${i},'link',this.value)" placeholder="https://" /></div>
+        <div class="form-group"><label>Project Link${isBranding(State.wizard.data) ? ' <span class="opt-tag">(optional)</span>' : ''}</label><input class="form-input" maxlength="500" value="${esc(p.link)}" oninput="updateProject(${i},'link',this.value)" placeholder="https://" /></div>
       </div>
       <div class="form-grid form-grid-3" style="margin-top:12px">
         <div class="form-group"><label>Status</label>
@@ -1972,7 +2084,7 @@ function openVendorProfile(id) {
 
       <div class="profile-tabs">
         <button class="profile-tab active" onclick="switchProfileTab(event,'overview')">Overview</button>
-        <button class="profile-tab" onclick="switchProfileTab(event,'technical')">Technical</button>
+        <button class="profile-tab" onclick="switchProfileTab(event,'technical')">${isBranding(v) ? 'Production' : 'Technical'}</button>
         <button class="profile-tab" onclick="switchProfileTab(event,'commercial')">Commercial</button>
         <button class="profile-tab" onclick="switchProfileTab(event,'documents')">Documents</button>
         <button class="profile-tab" onclick="switchProfileTab(event,'projects')">Projects</button>
@@ -2052,6 +2164,15 @@ function profileOverview(v) {
 }
 function profileTechnical(v) {
   const tagList = arr => (arr && arr.length) ? arr.map(t => `<span class="tag">${esc(t)}</span>`).join(' ') : '<span class="text-muted">—</span>';
+  if (isBranding(v)) {
+    const all = brandingFieldList();
+    return `<div style="display:flex;flex-direction:column;gap:16px">
+      ${all.filter(f => f[2] === 'tags').map(([k, label]) => `<div><div class="info-label">${label}</div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${tagList(v[k])}</div></div>`).join('')}
+    </div>
+    <div class="info-grid" style="margin-top:16px">
+      ${all.filter(f => f[2] !== 'tags').map(([k, label]) => infoItem(label, v[k])).join('')}
+    </div>`;
+  }
   return `<div style="display:flex;flex-direction:column;gap:16px">
     <div><div class="info-label">Primary Cameras</div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${tagList(v.primaryCamera)}</div></div>
     <div><div class="info-label">Lens Kit</div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${tagList(v.lens)}</div></div>
@@ -2074,10 +2195,11 @@ function profileTechnical(v) {
 }
 function profileCommercial(v) {
   return `<div class="pricing-cards">
-    <div class="pricing-card"><div class="pricing-card-label">Production Cost</div><div style="font-size:22px;font-weight:800;margin:8px 0">${fmtCurrency(v.productionCost)}</div><div class="pricing-card-suffix">incl. GST</div></div>
-    <div class="pricing-card"><div class="pricing-card-label">Travel Charges</div><div style="font-size:22px;font-weight:800;margin:8px 0">${fmtCurrency(v.travelCharges)}</div><div class="pricing-card-suffix">per project</div></div>
+    <div class="pricing-card"><div class="pricing-card-label">${isBranding(v) ? 'Typical Cost per Store' : 'Production Cost'}</div><div style="font-size:22px;font-weight:800;margin:8px 0">${fmtCurrency(v.productionCost)}</div><div class="pricing-card-suffix">incl. GST</div></div>
+    <div class="pricing-card"><div class="pricing-card-label">${isBranding(v) ? 'Transport & Installation' : 'Travel Charges'}</div><div style="font-size:22px;font-weight:800;margin:8px 0">${fmtCurrency(v.travelCharges)}</div><div class="pricing-card-suffix">${isBranding(v) ? 'per store' : 'per project'}</div></div>
   </div>
   <div class="info-grid" style="margin-top:16px">
+    ${isBranding(v) ? infoItem('Rates per sq ft', v.rateDetails) : ''}
     ${infoItem('Payment Terms', v.paymentTerms)}
     ${infoItem('Rate Card', v.rateCard)}
     ${infoItem('GST Included', v.gstIncluded)}
@@ -2094,7 +2216,7 @@ function profileCommercial(v) {
 function profileDocuments(v) {
   const docs = v.documents || {};
   return `<div class="doc-checklist">
-    ${DOC_CHECKLIST.map(doc => {
+    ${docsFor(v).map(doc => {
       const up = docs[doc.id];
       return `<div class="doc-item ${up ? 'uploaded' : ''}">
         <div class="doc-item-icon ${doc.type === 'img' ? 'img' : 'pdf'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
@@ -2123,7 +2245,8 @@ function profileProjects(v) {
 }
 function profileScore(v, score) {
   if (!score.total) return `<div class="empty-state small" style="padding:30px"><p>Score is calculated once the vendor is submitted for review.</p></div>`;
-  const maxes = { 'Years of Experience': 12, 'Equipment Quality': 12, 'Creative Capability': 10, 'Client Portfolio': 10, 'Document Completion': 15, 'Communication': 8, 'Delivery Speed': 8, 'AI Adoption': 8, 'Portfolio Quality': 8, 'Commercial Fit': 9 };
+  const maxes = { 'Years of Experience': 12, 'Equipment Quality': 12, 'Creative Capability': 10, 'Client Portfolio': 10, 'Document Completion': 15, 'Communication': 8, 'Delivery Speed': 8, 'AI Adoption': 8, 'Portfolio Quality': 8, 'Commercial Fit': 9,
+    'Production Capability': 12, 'Services & Materials': 10, 'Installation & Coverage': 8, 'Quality & Support': 8 };
   return `<div class="score-panel">
     <div class="score-panel-header">
       <div>
@@ -2194,7 +2317,7 @@ function printVendor(id) {
     <p style="color:#666">${esc(v.brandName || '')} · ${esc(v.businessType || '')} · Status: ${STATUS_LABELS[v.status]}${score.grade ? ' · Score: ' + score.total + '/100 (' + score.grade + ')' : ''}</p>
     <h2>Contact</h2><table>${row('Contact Person', v.contactPerson)}${row('Mobile', v.mobile)}${row('Email', v.email)}${row('Website', v.website)}${row('Address', v.officeAddress)}</table>
     <h2>Business</h2><table>${row('Years of Experience', v.yearsExperience)}${row('Team Size', v.teamSize)}${row('Major Clients', v.majorClients)}</table>
-    <h2>Commercial</h2><table>${row('Production Cost', fmtCurrency(v.productionCost))}${row('Travel Charges', fmtCurrency(v.travelCharges))}${row('Payment Terms', v.paymentTerms)}</table>
+    <h2>Commercial</h2><table>${row(isBranding(v) ? 'Typical Cost per Store' : 'Production Cost', fmtCurrency(v.productionCost))}${row(isBranding(v) ? 'Transport & Installation' : 'Travel Charges', fmtCurrency(v.travelCharges))}${isBranding(v) ? row('Rates per sq ft', v.rateDetails) : ''}${row('Payment Terms', v.paymentTerms)}</table>
     <h2>Legal</h2><table>${row('GST', v.gstNumber)}${row('PAN', v.panNumber)}</table>
     <h2>Bank</h2><table>${row('Account Holder', v.accountHolder)}${row('Bank', v.bankName)}${row('Account No.', v.accountNumber)}${row('IFSC', v.ifsc)}</table>
     </body></html>`);
@@ -2295,7 +2418,7 @@ function exportVendorList() {
   ).join('  ||  ');
 
   // Every field a vendor fills, in a sensible order, with readable headers
-  const cols = [
+  let cols = [
     ['Department', v => deptOf(v)],
     ['Company/Firm Name', v => v.companyName],
     ['Brand Name', v => v.brandName],
@@ -2372,6 +2495,18 @@ function exportVendorList() {
     ['Last Updated', v => v.updatedAt ? fmtDate(v.updatedAt) : '']
   ];
 
+  // Branding exports swap the camera/editing columns for the Branding questions
+  if (State.adminDept === 'Branding') {
+    const from = cols.findIndex(c => c[0] === 'Primary Camera(s)');
+    const to = cols.findIndex(c => c[0] === 'Production Cost');
+    cols = [
+      ...cols.slice(0, from),
+      ...brandingFieldList().map(([k, label]) => [label, v => arr(v[k])]),
+      ['Rates per sq ft', v => v.rateDetails],
+      ...cols.slice(to).map(c => c[0] === 'Production Cost' ? ['Typical Cost per Store', c[1]] : c[0] === 'Travel Charges' ? ['Transport & Installation', c[1]] : c)
+    ];
+  }
+
   // A leading apostrophe stops Excel running vendor text as a formula (+91… numbers are left alone)
   const cell = val => {
     let s = (val === undefined || val === null) ? '' : String(val);
@@ -2412,9 +2547,10 @@ function exportVendorsPDF() {
       ${section('Company', row('Company/Firm', val(v.companyName)) + row('Brand', val(v.brandName)) + row('Type', val(v.businessType)) + row('Established', val(v.yearEstablished)) + row('Services', val(v.natureOfServices)))}
       ${section('Contacts', row('Primary', val(v.contactPerson) + (v.designation ? ', ' + esc(v.designation) : '') + (v.mobile ? ' — ' + esc(v.mobile) : '')) + row('Secondary', val(v.contactPerson2) + (v.designation2 ? ', ' + esc(v.designation2) : '') + (v.mobile2 ? ' — ' + esc(v.mobile2) : '')) + row('Third', val(v.contactPerson3) + (v.designation3 ? ', ' + esc(v.designation3) : '') + (v.mobile3 ? ' — ' + esc(v.mobile3) : '')) + row('Email', val(v.email)) + row('Website', val(v.website)) + row('City', val(v.city)) + row('Address', val(v.officeAddress)) + row('Instagram', val(v.instagram)) + row('YouTube', val(v.youtube)))}
       ${section('Business &amp; Work', row('Experience', val(v.yearsExperience) + (v.yearsExperience ? ' yrs' : '')) + row('Team Size', val(v.teamSize)) + row('Major Clients', val(v.majorClients)) + row('Portfolio', val(v.portfolioLink)) + row('Projects', projList(v)))}
-      ${section('Technical', row('Primary Camera', arr(v.primaryCamera)) + row('Backup Camera', arr(v.backupCamera)) + row('Lens', arr(v.lens)) + row('Lighting', arr(v.lighting)) + row('Audio', arr(v.audio)) + row('Drone', val(v.droneModel)) + row('Gimbal', val(v.gimbal)) + row('Resolution', val(v.recordingResolution)) + row('Frame Rates', val(v.frameRates)) + row('Editing Software', arr(v.editingSoftware)) + row('AI Tools', arr(v.aiTools)) + row('Motion Graphics', arr(v.motionGraphics)) + row('Colour Grading', arr(v.colourGrading)) + row('RAW Footage', val(v.rawFootage)) + row('Editable Files', val(v.editableFiles)) + row('Delivery Formats', val(v.deliveryFormats)) + row('Turnaround', val(v.turnaroundTime)))}
-      ${section('Creative', row('Editing Style', val(v.editingStyle)) + row('Urgent Delivery', val(v.urgentDelivery)) + row('Weekend Availability', val(v.weekendAvailability)) + row('Tight Deadline', val(v.tightDeadline)) + row('Communication', val(v.communicationPlatform)) + row('Feedback', val(v.feedbackMethod)) + row('Response Time', val(v.responseTime)) + row('File Sharing', val(v.fileSharingPlatform)) + row('Specialization', val(v.contentSpecialization)) + row('Strengths', val(v.uniqueStrengths)) + row('Best Videos', val(v.bestVideos)))}
-      ${section('Commercial', row('Production Cost', val(v.productionCost)) + row('Travel Charges', val(v.travelCharges)) + row('GST Included', val(v.gstIncluded)) + row('Rate Card', val(v.rateCard)) + row('Payment Terms', val(v.paymentTerms)) + row('Currency', val(v.currency)))}
+      ${isBranding(v) ? Object.keys(BRANDING_FIELDS).map(id => section(esc(BRANDING_STEPS[id].heading), BRANDING_FIELDS[id].flatMap(([, f]) => f).map(([k, label, type]) => row(esc(label), type === 'tags' ? arr(v[k]) : val(v[k]))).join(''))).join('') : ''}
+      ${isBranding(v) ? '' : section('Technical', row('Primary Camera', arr(v.primaryCamera)) + row('Backup Camera', arr(v.backupCamera)) + row('Lens', arr(v.lens)) + row('Lighting', arr(v.lighting)) + row('Audio', arr(v.audio)) + row('Drone', val(v.droneModel)) + row('Gimbal', val(v.gimbal)) + row('Resolution', val(v.recordingResolution)) + row('Frame Rates', val(v.frameRates)) + row('Editing Software', arr(v.editingSoftware)) + row('AI Tools', arr(v.aiTools)) + row('Motion Graphics', arr(v.motionGraphics)) + row('Colour Grading', arr(v.colourGrading)) + row('RAW Footage', val(v.rawFootage)) + row('Editable Files', val(v.editableFiles)) + row('Delivery Formats', val(v.deliveryFormats)) + row('Turnaround', val(v.turnaroundTime)))}
+      ${isBranding(v) ? '' : section('Creative', row('Editing Style', val(v.editingStyle)) + row('Urgent Delivery', val(v.urgentDelivery)) + row('Weekend Availability', val(v.weekendAvailability)) + row('Tight Deadline', val(v.tightDeadline)) + row('Communication', val(v.communicationPlatform)) + row('Feedback', val(v.feedbackMethod)) + row('Response Time', val(v.responseTime)) + row('File Sharing', val(v.fileSharingPlatform)) + row('Specialization', val(v.contentSpecialization)) + row('Strengths', val(v.uniqueStrengths)) + row('Best Videos', val(v.bestVideos)))}
+      ${section('Commercial', row(isBranding(v) ? 'Typical Cost per Store' : 'Production Cost', val(v.productionCost)) + row(isBranding(v) ? 'Transport &amp; Installation' : 'Travel Charges', val(v.travelCharges)) + (isBranding(v) ? row('Rates per sq ft', val(v.rateDetails)) : '') + row('GST Included', val(v.gstIncluded)) + row('Rate Card', val(v.rateCard)) + row('Payment Terms', val(v.paymentTerms)) + row('Currency', val(v.currency)))}
       ${section('Bank', row('Account Holder', val(v.accountHolder)) + row('Bank', val(v.bankName)) + row('Account No.', val(v.accountNumber)) + row('IFSC', val(v.ifsc)))}
       ${section('Legal', row('GST', val(v.gstNumber)) + row('PAN', val(v.panNumber)))}
       ${section('Documents Attached', row('Files', docList(v)))}
