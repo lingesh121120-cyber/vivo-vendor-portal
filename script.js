@@ -34,6 +34,7 @@ const DataStore = {
       this._loaded = true;
       Backup.renderStatus();
       TaxIndex.syncSoon();
+      Corrections.tidy();
       updateSidebarBadges();
       // Refresh whichever admin page is showing
       if (State.currentPage === 'dashboard') renderDashboard();
@@ -44,6 +45,10 @@ const DataStore = {
       // Signed in, but the database rules say this account is not an admin
       Auth.denied = true; // message is shown once sign-out completes
       Auth.logout();
+    });
+    window.FB.subscribeCorrections(tree => {
+      Corrections.load(tree);
+      updateSidebarBadges();
     });
     window.FB.subscribeActivity(list => {
       this.activity = list;
@@ -56,6 +61,7 @@ const DataStore = {
     clearTimeout(TaxIndex.timer);
     this.cache = [];
     this.activity = [];
+    Corrections.list = [];
     showAllActivity = false;
     if (window.FB) window.FB.unsubscribeVendors();
   },
@@ -129,7 +135,7 @@ function updateSidebarBadges() {
   const badge = $('#pendingBadge');
   if (badge) { badge.textContent = pending; badge.style.display = pending ? 'inline-flex' : 'none'; }
   const dot = $('#notifDot');
-  if (dot) dot.classList.toggle('visible', pending > 0);
+  if (dot) dot.classList.toggle('visible', pending > 0 || Corrections.replies().length > 0);
 }
 
 /* ═══════════════════ APP STATE ═══════════════════ */
@@ -163,13 +169,14 @@ const Auth = {
 
   // Show one screen of the welcome gate and hide the others
   showPanel(id) {
-    ['authLanding', 'authDept', 'authAdminDept', 'authAdmin', 'authStatus'].forEach(p => {
+    ['authLanding', 'authDept', 'authAdminDept', 'authAdmin', 'authStatus', 'authFix', 'authFixDone'].forEach(p => {
       const el = $('#' + p);
       if (el) el.style.display = p === id ? 'block' : 'none';
     });
   },
   showLanding() {
-    this.showPanel('authLanding');
+    // Opened from a correction link: ask for the PAN instead
+    this.showPanel(Corrections.token() ? 'authFix' : 'authLanding');
     $('#authError').textContent = '';
   },
   // Registered vendors: check the status of their registration
@@ -262,6 +269,7 @@ const Auth = {
   logout() {
     const wasAdmin = this.mode === 'admin';
     PasswordForm.reset();
+    closeVendorProfile();
     Drafts.save(); // vendor leaving: keep what they have typed
     State.wizard = { step: 0, maxStep: 0, editingId: null, data: {} };
     State.adminDept = null;
@@ -489,7 +497,8 @@ const Drafts = {
   save() {
     clearTimeout(this.timer);
     const { data, step, maxStep } = State.wizard;
-    if (Auth.mode !== 'vendor' || !data.id || !this.hasContent(data)) return true;
+    // Corrections are never kept in the browser: they hold a registered vendor's details
+    if (Auth.mode !== 'vendor' || State.wizard.correction || !data.id || !this.hasContent(data)) return true;
     const { documents, ...rest } = data;
     try {
       localStorage.setItem(this.key(deptOf(data)), JSON.stringify({
@@ -625,7 +634,7 @@ const AdminEdit = {
       delete _docCache[id];
       // Which fields changed, never their values
       const names = Object.keys(changes).filter(k => k !== 'documents').concat(Object.keys(files).length ? ['documents'] : [])
-        .map(k => k.replace(/([A-Z0-9]+)/g, ' $1').toLowerCase());
+        .map(fieldName);
       DataStore.logActivity('updated', d.companyName, names.join(', '), deptOf(d));
       toast('Changes saved', 'success');
       if (State.wizard.data === d) { this.discard(); navigate('vendors'); }
@@ -637,8 +646,275 @@ const AdminEdit = {
   }
 };
 // Closing or reloading the page with unsaved admin changes
+/* ═══════════════════ VENDOR CORRECTIONS ═══════════════════
+   corrections/<token>/<PAN> = { vendorId, dept, note, by, at, expires, data, reply }
+   An admin allows a correction, which copies the vendor's details behind a
+   private link. The vendor opens it with their PAN and sends back a corrected
+   copy (reply). The real vendor record changes only when an admin accepts. */
+const fieldName = k => k.replace(/([A-Z0-9]+)/g, ' $1').toLowerCase();
+const Corrections = {
+  DAYS: 7,
+  NOT_SHARED: ['id', 'status', 'department', 'createdAt', 'updatedAt', 'statusLog'],
+  BANK: ['accountHolder', 'bankName', 'accountNumber', 'ifsc'],
+  list: [],
+  busy: false,
+
+  share(v) {
+    const out = JSON.parse(JSON.stringify(v));
+    this.NOT_SHARED.forEach(k => delete out[k]);
+    return out;
+  },
+
+  /* ── Admin side ── */
+  load(tree) {
+    this.list = [];
+    Object.entries(tree || {}).forEach(([token, byPan]) => Object.entries(byPan || {}).forEach(([pan, c]) => {
+      if (!/^[a-f0-9]{32}$/.test(token) || !Validators.pan(pan) || !c || !VENDOR_ID_RE.test(c.vendorId)) return;
+      this.list.push({
+        token, pan, vendorId: c.vendorId, note: String(c.note || ''), by: String(c.by || ''), at: Number(c.at) || 0, expires: Number(c.expires) || 0,
+        data: normalizeVendor({ ...c.data, id: c.vendorId }),
+        reply: c.reply && c.reply.data ? { at: Number(c.reply.at) || 0, data: normalizeVendor({ ...c.reply.data, id: c.vendorId }) } : null
+      });
+    }));
+    this.list.sort((a, b) => b.at - a.at);
+    this.tidy();
+  },
+  // Copies of vendor details are not kept once the vendor is deleted or the link is long expired
+  tidy() {
+    if (!DataStore._loaded || !window.FB) return;
+    this.list.filter(c => !DataStore.get(c.vendorId) || (!c.reply && Date.now() - c.expires > this.DAYS * 86400000))
+      .forEach(c => window.FB.removeCorrections([c.token]).catch(() => {}));
+  },
+  forVendor(id) { return this.list.find(c => c.vendorId === id); },
+  replies() {
+    return this.list.filter(c => c.reply && DataStore.get(c.vendorId) && deptOf(DataStore.get(c.vendorId)) === State.adminDept);
+  },
+  link: c => `${location.origin}${location.pathname}#fix=${c.token}`,
+  until: c => new Date(c.expires).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
+
+  allow(id) {
+    const v = DataStore.get(id);
+    if (!v) return;
+    if (!Validators.pan(TaxIndex.clean(v.panNumber))) { toast('This vendor has no valid PAN, which they need to open the link. Add it with Edit first.', 'warning', 6000); return; }
+    const old = this.forVendor(id);
+    showConfirm({
+      icon: '✍️',
+      title: `Let ${v.companyName} make corrections?`,
+      message: `You get a private link to send to the vendor. It works for ${this.DAYS} days and opens with their PAN. Nothing changes until you accept what they send.${old ? (old.reply ? ' The corrections they already sent will be discarded.' : ' Their earlier link will stop working.') : ''}`,
+      reason: true,
+      reasonLabel: 'What should they correct? (the vendor sees this)',
+      reasonHint: 'e.g. Please correct the account number and upload a clearer PAN card',
+      confirmText: 'Create Link',
+      onConfirm: (checked, note) => this.create(id, note)
+    });
+  },
+  async create(id, note) {
+    const v = DataStore.get(id);
+    if (!v || this.busy) return;
+    if (!window.FB) { toast('Still connecting to the server. Try again in a moment.', 'error'); return; }
+    this.busy = true;
+    const token = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+    const old = this.list.filter(c => c.vendorId === id).map(c => c.token);
+    try {
+      await window.FB.createCorrection(`${token}/${TaxIndex.clean(v.panNumber)}`, {
+        vendorId: id, dept: deptOf(v), note, expires: Date.now() + this.DAYS * 86400000, data: this.share(v)
+      }, old);
+      DataStore.logActivity('fixallowed', v.companyName, '', deptOf(v));
+      toast('Link created. Copy the message and send it to the vendor.', 'success', 5000);
+      openVendorProfile(id);
+    } catch (e) {
+      toast('Could not create the link: ' + (e.code || e.message), 'error', 6000);
+    } finally { this.busy = false; }
+  },
+  async copy(id) {
+    const c = this.forVendor(id);
+    if (!c) return;
+    const text = `Please correct your vendor registration with Fangs Technology Pvt Ltd (Vivo Tamil Nadu Marketing).\n\nWhat to correct: ${c.note}\n\nOpen this link and enter your PAN:\n${this.link(c)}\n\nThe link works until ${this.until(c)}. Please do not share it.`;
+    try { await navigator.clipboard.writeText(text); toast('Message copied. Paste it in WhatsApp or email.', 'success'); }
+    catch (e) { $('#fixLink').select(); toast('Could not copy the message. Copy the link shown instead.', 'warning', 5000); }
+  },
+  // Which details the vendor changed: { field: new value, null if cleared }, and new files
+  diff(c) {
+    const a = this.share(c.data), b = this.share(c.reply.data), fields = {}, docs = [];
+    const empty = AdminEdit.empty;
+    new Set([...Object.keys(a), ...Object.keys(b)]).forEach(k => {
+      if (k === 'documents' || k === 'declAgree') return;
+      const x = empty(a[k]) ? null : a[k], y = empty(b[k]) ? null : b[k];
+      if (JSON.stringify(x) !== JSON.stringify(y)) fields[k] = y;
+    });
+    Object.entries(b.documents || {}).forEach(([k, f]) => {
+      if (JSON.stringify(f) !== JSON.stringify((a.documents || {})[k])) docs.push(k);
+    });
+    return { fields, docs };
+  },
+  show(x) {
+    if (AdminEdit.empty(x)) return '<em>empty</em>';
+    if (!Array.isArray(x)) return esc(String(x));
+    return x.map(i => typeof i === 'object' ? esc(PROJECT_KEYS.map(k => i[k]).filter(Boolean).join(' · ')) : esc(i)).join(typeof x[0] === 'object' ? '<br>' : ', ');
+  },
+  // Shown at the top of the vendor's Overview tab
+  box(v) {
+    const c = this.forVendor(v.id);
+    if (!c) return '';
+    if (!c.reply) {
+      const expired = c.expires < Date.now();
+      return `<div class="fix-box">
+        <strong>${expired ? 'The correction link has expired' : 'Waiting for the vendor to send corrections'}</strong>
+        <p>Asked for: ${esc(c.note)}</p>
+        ${expired ? '<p>Use Allow Corrections to create a new link.</p>' : `
+        <p>Works until ${esc(this.until(c))}. The vendor opens it with PAN ${esc(c.pan)}.</p>
+        <input class="form-input" id="fixLink" readonly value="${esc(this.link(c))}" onclick="this.select()" aria-label="Correction link" />`}
+        <div class="fix-actions">
+          ${expired ? '' : `<button class="btn btn-primary" onclick="Corrections.copy('${v.id}')">Copy Message</button>`}
+          <button class="btn btn-ghost" onclick="Corrections.cancel('${v.id}')">${expired ? 'Remove' : 'Cancel Link'}</button>
+        </div>
+      </div>`;
+    }
+    const { fields, docs } = this.diff(c);
+    const keys = Object.keys(fields);
+    const clash = Object.keys(TaxIndex.FIELDS).filter(k => fields[k] && DataStore.cache.some(o =>
+      o.id !== v.id && o.status !== 'draft' && deptOf(o) === deptOf(v) && TaxIndex.clean(o[k]) === TaxIndex.clean(fields[k])));
+    return `<div class="fix-box">
+      <strong>The vendor sent corrections ${timeAgo(c.reply.at)}</strong>
+      <p>Asked for: ${esc(c.note)}</p>
+      ${keys.some(k => this.BANK.includes(k)) ? '<p class="fix-warn">Bank details changed. Before accepting, call the vendor on a number you already know to confirm.</p>' : ''}
+      ${clash.length ? `<p class="fix-warn">Another ${deptOf(v)} vendor already has this ${clash.map(k => k === 'panNumber' ? 'PAN' : 'GST number').join(' and ')}.</p>` : ''}
+      <div class="fix-table"><table>
+        <thead><tr><th>Detail</th><th>Now</th><th>Corrected</th></tr></thead>
+        <tbody>
+          ${keys.map(k => `<tr><td>${esc(fieldName(k))}</td><td>${this.show(v[k])}</td><td class="fix-new">${this.show(fields[k])}</td></tr>`).join('')}
+          ${docs.map(k => {
+            const meta = DOC_CHECKLIST.find(d => d.id === k), now = (v.documents || {})[k], file = c.reply.data.documents[k];
+            return `<tr><td>${meta.name}</td><td>${now ? esc(now.name) : '<em>empty</em>'}</td><td class="fix-new"><button class="text-btn" onclick="viewVendorDoc('fix:${c.token}/${c.pan}','${k}',${jsArg(file.name)})">${esc(file.name)}</button></td></tr>`;
+          }).join('')}
+        </tbody>
+      </table></div>
+      <div class="fix-actions">
+        <button class="btn btn-primary" onclick="Corrections.accept('${v.id}')">Accept Changes</button>
+        <button class="btn btn-ghost" onclick="Corrections.decline('${v.id}')">Decline</button>
+      </div>
+    </div>`;
+  },
+  async accept(id) {
+    const c = this.forVendor(id), v = DataStore.get(id);
+    if (!c || !c.reply || !v || this.busy) return;
+    this.busy = true;
+    try {
+      const { fields, docs } = this.diff(c);
+      if (fields.companyName === null) delete fields.companyName;
+      const files = {};
+      if (docs.length) {
+        const sent = await window.FB.getCorrectionDocs(`${c.token}/${c.pan}`);
+        docs.forEach(k => {
+          if (!sent[k]) return;
+          files[k] = sent[k];
+          fields['documents/' + k] = c.reply.data.documents[k];
+        });
+      }
+      const names = Object.keys(fields).filter(k => !k.startsWith('documents/')).map(fieldName).concat(Object.keys(files).length ? ['documents'] : []);
+      // Changes saved and the request removed together
+      await window.FB.acceptCorrection(id, { ...fields, updatedAt: Date.now() }, files, c.token);
+      delete _docCache[id];
+      delete _docCache[`fix:${c.token}/${c.pan}`];
+      DataStore.logActivity('fixaccepted', v.companyName, names.join(', '), deptOf(v));
+      TaxIndex.syncSoon();
+      toast('Corrections saved', 'success');
+      openVendorProfile(id);
+    } catch (e) {
+      toast('Nothing was changed: ' + (e.code || e.message), 'error', 7000);
+    } finally { this.busy = false; }
+  },
+  decline(id) {
+    showConfirm({
+      icon: '✕', title: 'Decline these corrections?',
+      message: 'The vendor record stays as it is and what they sent is deleted. The vendor is not told, so please contact them.',
+      confirmText: 'Decline',
+      onConfirm: () => this.close(id, 'fixdeclined', 'Corrections declined')
+    });
+  },
+  cancel(id) { return this.close(id, 'fixcancelled', 'The link no longer works'); },
+  async close(id, action, done) {
+    const v = DataStore.get(id), tokens = this.list.filter(c => c.vendorId === id).map(c => c.token);
+    if (!v || !tokens.length) return;
+    try { await window.FB.removeCorrections(tokens); }
+    catch (e) { toast('That did not work: ' + (e.code || e.message), 'error', 6000); return; }
+    DataStore.logActivity(action, v.companyName, '', deptOf(v));
+    toast(done, 'info');
+    openVendorProfile(id);
+  },
+
+  /* ── Vendor side ── */
+  token() { return (/^#fix=([a-f0-9]{32})$/.exec(location.hash) || [])[1] || ''; },
+  forget() { if (location.hash) history.replaceState(null, '', location.pathname + location.search); },
+  back() { this.forget(); Auth.showLanding(); },
+  async open(e) {
+    e.preventDefault();
+    const pan = TaxIndex.clean($('#fixPan').value), token = this.token(), err = $('#fixError'), btn = $('#fixBtn');
+    if (!Validators.pan(pan)) { err.textContent = 'Enter a valid 10-character PAN.'; return; }
+    if (!window.FB) { err.textContent = 'Still connecting to the server. Try again in a moment.'; return; }
+    err.textContent = '';
+    btn.disabled = true;
+    try {
+      const c = await window.FB.getCorrection(`${token}/${pan}`);
+      const data = c && normalizeVendor({ ...c.data, id: c.vendorId });
+      if (!data) throw { code: 'PERMISSION_DENIED' };
+      $('#fixForm').reset();
+      this.start({ path: `${token}/${pan}`, note: String(c.note || '') }, data, c.dept);
+    } catch (x) {
+      err.textContent = /permission/i.test((x && (x.code || x.message)) || '')
+        ? 'This did not open. Check your PAN. If it is right, the link has expired or was already used, so please ask the Vivo team for a new one.'
+        : 'Could not open it right now. Please check your internet and try again.';
+    } finally { btn.disabled = false; }
+  },
+  start(correction, data, dept) {
+    Auth.mode = 'vendor';
+    Auth.dept = DEPARTMENTS.includes(dept) ? dept : DEFAULT_DEPT;
+    document.body.classList.remove('mode-admin');
+    document.body.classList.add('mode-vendor');
+    $('#vbbSub').textContent = `Fangs Technology Pvt Ltd · ${Auth.dept}`;
+    const d = { projects: [], ...data, department: Auth.dept, status: 'draft', declAgree: false };
+    State.wizard = { step: 0, maxStep: WIZARD_STEPS.length - 1, editingId: null, data: d, original: JSON.parse(JSON.stringify(d)), docFiles: {}, correction };
+    navigate('onboarding');
+  },
+  async submit() {
+    const w = State.wizard, d = w.data;
+    if (this.busy) return;
+    d.panNumber = TaxIndex.clean(d.panNumber);
+    if (d.gstNumber) d.gstNumber = TaxIndex.clean(d.gstNumber);
+    const { fields, docs } = this.diff({ data: w.original, reply: { data: d } });
+    if (!Object.keys(fields).length && !docs.length) { toast('You have not changed anything yet', 'info'); return; }
+    // Every step must be complete; stop on the first one that is not
+    const last = w.step;
+    for (let i = 0; i < WIZARD_STEPS.length; i++) {
+      w.step = i;
+      renderWizardSteps();
+      renderWizardStep();
+      if (!saveCurrentStepData(true)) return;
+    }
+    w.step = last;
+    if (!window.FB) { toast('Still connecting to the server. Try again in a moment.', 'error'); return; }
+    this.busy = true;
+    const btn = document.querySelector('#wizardContent .wizard-nav .btn-primary');
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    try {
+      for (const k of Object.keys(TaxIndex.FIELDS)) {
+        if (fields[k] && await TaxIndex.lookup(k, d[k])) throw { shown: TaxIndex.message(k, deptOf(d)) };
+      }
+      await window.FB.submitCorrection(w.correction.path, this.share(d), w.docFiles);
+      this.forget();
+      Auth.logout();
+      Auth.showPanel('authFixDone');
+    } catch (e) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Send Corrections'; }
+      toast(e.shown || (/permission/i.test(e.code || e.message || '')
+        ? 'This link has expired or was already used. Please ask the Vivo team for a new one.'
+        : 'Not sent, your changes are still here. Please try again.'), 'error', 8000);
+    } finally { this.busy = false; }
+  }
+};
+
 window.addEventListener('beforeunload', e => {
-  if (AdminEdit.dirty()) { e.preventDefault(); e.returnValue = ''; }
+  if (AdminEdit.dirty() || State.wizard.correction) { e.preventDefault(); e.returnValue = ''; }
 });
 
 function startFreshWizard(dept = DEFAULT_DEPT) {
@@ -977,11 +1253,16 @@ function renderNotifications() {
   const vendors = DataStore.getAll();
   const pending = vendors.filter(v => v.status === 'pending' || v.status === 'submitted');
   const list = $('#notifList');
-  if (!pending.length) {
+  const fixes = Corrections.replies();
+  if (!pending.length && !fixes.length) {
     list.innerHTML = `<div class="notif-item"><div class="ni-title">All caught up ✨</div><div class="ni-time">No pending reviews</div></div>`;
     return;
   }
-  list.innerHTML = pending.slice(0, 6).map(v => `
+  list.innerHTML = fixes.map(c => `
+    <div class="notif-item" onclick="openVendorProfile('${c.vendorId}'); toggleNotifications();">
+      <div class="ni-title">${esc(DataStore.get(c.vendorId).companyName || 'Unnamed Vendor')} sent corrections</div>
+      <div class="ni-time">${timeAgo(c.reply.at)}</div>
+    </div>`).join('') + pending.slice(0, 6).map(v => `
     <div class="notif-item" onclick="openVendorProfile('${v.id}'); toggleNotifications();">
       <div class="ni-title">${esc(v.companyName || 'Unnamed Vendor')} awaiting review</div>
       <div class="ni-time">${timeAgo(v.updatedAt || v.createdAt)}</div>
@@ -1026,7 +1307,7 @@ function renderDashboard() {
   badge.style.display = pending ? 'inline-flex' : 'none';
 
   // Notif dot
-  $('#notifDot').classList.toggle('visible', pending > 0);
+  $('#notifDot').classList.toggle('visible', pending > 0 || Corrections.replies().length > 0);
 
   renderRecentVendors(vendors);
   renderActivityTimeline();
@@ -1082,7 +1363,11 @@ const ACTIVITY = {
   cleared: ['Department vendors deleted', 'danger'],
   backup: ['Full backup downloaded', 'success'],
   restored: ['Backup restored', 'success'],
-  exported: ['Vendor list exported', 'primary']
+  exported: ['Vendor list exported', 'primary'],
+  fixallowed: ['allowed to send corrections', 'primary'],
+  fixcancelled: ['correction link cancelled', 'primary'],
+  fixaccepted: ['corrections accepted', 'success'],
+  fixdeclined: ['corrections declined', 'danger']
 };
 let showAllActivity = false;
 // Logged admin actions plus vendor registrations (read from the vendors
@@ -1660,6 +1945,16 @@ function initWizard() {
   $('#wizardSub').textContent = editing ? 'Nothing changes until you click Save Changes' : 'Complete all 10 steps to register a new vendor';
   const saveLabel = $('#saveDraftLabel');
   if (saveLabel) saveLabel.textContent = editing ? 'Save Changes' : 'Save Draft';
+  const fix = State.wizard.correction;
+  if (saveLabel) saveLabel.closest('button').style.display = fix ? 'none' : '';
+  if ($('#fixBanner')) {
+    $('#fixBanner').style.display = fix ? 'block' : 'none';
+    $('#fixBannerNote').textContent = fix ? fix.note : '';
+  }
+  if (fix) {
+    $('#wizardTitle').textContent = 'Correct Your Details';
+    $('#wizardSub').textContent = 'Change only what is wrong, then send it from the last step';
+  }
   renderWizardSteps();
   renderWizardStep();
 }
@@ -1705,7 +2000,7 @@ function nextStep() {
     State.wizard.maxStep = Math.max(State.wizard.maxStep || 0, State.wizard.step);
     renderWizardSteps();
     renderWizardStep();
-    if (Auth.mode === 'vendor') toast('Progress autosaved', 'info', 1500);
+    if (Auth.mode === 'vendor' && !State.wizard.correction) toast('Progress autosaved', 'info', 1500);
   }
 }
 function prevStep() {
@@ -1737,8 +2032,8 @@ function renderWizardStep() {
       ${isLast && State.wizard.editingId
         ? `<button class="btn btn-primary" onclick="AdminEdit.save()">Save Changes <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg></button>`
         : isLast
-        ? `<button class="btn btn-primary" onclick="submitVendor()">Submit Vendor <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg></button>`
-        : `<button class="btn btn-primary" onclick="nextStep()">${Auth.mode === 'vendor' ? 'Save & Continue' : 'Next'} <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></button>`}
+        ? `<button class="btn btn-primary" onclick="submitVendor()">${State.wizard.correction ? 'Send Corrections' : 'Submit Vendor'} <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg></button>`
+        : `<button class="btn btn-primary" onclick="nextStep()">${Auth.mode === 'vendor' && !State.wizard.correction ? 'Save & Continue' : 'Next'} <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></button>`}
     </div>
   </div></div>`;
 
@@ -2248,7 +2543,7 @@ async function viewVendorDoc(vendorId, docKey, filename) {
   toast('Loading document…', 'info', 1500);
   try {
     let docs = _docCache[vendorId];
-    if (!docs) { docs = await window.FB.getVendorDocs(vendorId); _docCache[vendorId] = docs; }
+    if (!docs) { docs = await (vendorId.startsWith('fix:') ? window.FB.getCorrectionDocs(vendorId.slice(4)) : window.FB.getVendorDocs(vendorId)); _docCache[vendorId] = docs; }
     const dataUrl = docs && docs[docKey];
     if (!dataUrl) { toast("This file wasn't stored (older submission). Ask the vendor to re-upload.", 'warning', 5000); return; }
     let blob = dataURLtoBlob(dataUrl);
@@ -2407,6 +2702,7 @@ async function submitVendor() {
     toast('Please confirm the declaration to submit', 'error');
     return;
   }
+  if (State.wizard.correction) { Corrections.submit(); return; }
   const d = State.wizard.data;
   d.status = 'submitted';
   d.updatedAt = Date.now();
@@ -2462,6 +2758,13 @@ async function submitVendor() {
 
 function cancelOnboarding() {
   if (Auth.mode !== 'vendor') { AdminEdit.leave(() => navigate('vendors')); return; }
+  if (State.wizard.correction) {
+    showConfirm({
+      icon: '⚠️', title: 'Exit without sending?', message: 'Your changes will be lost. You can open the same link again until it expires.', confirmText: 'Exit',
+      onConfirm: () => Auth.logout()
+    });
+    return;
+  }
   showConfirm({
     icon: '⚠️',
     title: 'Exit registration?',
@@ -2588,6 +2891,7 @@ function openVendorProfile(id) {
       ${v.status !== 'pending' ? `<button class="btn btn-ghost" onclick="setVendorStatus('${v.id}','pending')">⏱ Mark Under Review</button>` : ''}
       ${v.status !== 'blacklisted' ? `<button class="btn btn-ghost" onclick="setVendorStatus('${v.id}','blacklisted')">⛔ Blacklist</button>` : ''}
       ${v.status !== 'archived' ? `<button class="btn btn-ghost" onclick="setVendorStatus('${v.id}','archived')">📦 Archive</button>` : ''}
+      ${v.status !== 'draft' ? `<button class="btn btn-ghost" onclick="Corrections.allow('${v.id}')">✍️ Allow Corrections</button>` : ''}
       <button class="btn btn-ghost" onclick="duplicateVendor('${v.id}')">⧉ Duplicate</button>
       <button class="btn btn-ghost" onclick="printVendor('${v.id}')">🖨 Print</button>
       <button class="btn btn-ghost text-red" onclick="confirmDeleteVendor('${v.id}')">🗑 Delete</button>
@@ -2612,7 +2916,7 @@ function profileOverview(v) {
   const reason = statusReason(v);
   const history = statusHistory(v);
   const needsReason = REASON_STATUSES.includes(v.status);
-  return `${needsReason ? `<div class="status-reason"><strong>${STATUS_LABELS[v.status]}:</strong> ${reason ? esc(reason) : 'No reason was recorded.'}</div>` : ''}
+  return `${Corrections.box(v)}${needsReason ? `<div class="status-reason"><strong>${STATUS_LABELS[v.status]}:</strong> ${reason ? esc(reason) : 'No reason was recorded.'}</div>` : ''}
   <div class="info-grid">
     ${infoItem('Primary Contact', (v.contactPerson || '—') + (v.designation ? ' · ' + v.designation : '') + (v.mobile ? ' · ' + v.mobile : ''))}
     ${infoItem('Secondary Contact', v.contactPerson2 ? (v.contactPerson2 + (v.designation2 ? ' · ' + v.designation2 : '') + (v.mobile2 ? ' · ' + v.mobile2 : '')) : '—')}
@@ -2854,7 +3158,8 @@ function printVendor(id) {
 let confirmCallback = null;
 // typeText: word the admin must type first. checkbox: optional choice. reason: ask for a
 // written reason. onConfirm receives (checkbox ticked, reason text).
-function showConfirm({ icon = '⚠️', title, message, confirmText = 'Confirm', onConfirm, typeText = '', checkbox = '', reason = false }) {
+function showConfirm({ icon = '⚠️', title, message, confirmText = 'Confirm', onConfirm, typeText = '', checkbox = '', reason = false,
+  reasonLabel = 'Reason (required)', reasonHint = "e.g. Documents don't match, prices too high" }) {
   $('#confirmTypeWrap').style.display = typeText ? 'flex' : 'none';
   $('#confirmTypeWord').textContent = typeText;
   const input = $('#confirmTypeInput');
@@ -2862,6 +3167,8 @@ function showConfirm({ icon = '⚠️', title, message, confirmText = 'Confirm',
   const why = $('#confirmReason');
   $('#confirmReasonWrap').style.display = reason ? 'flex' : 'none';
   why.value = '';
+  why.placeholder = reasonHint;
+  $('label[for="confirmReason"]').textContent = reasonLabel;
   const check = () => {
     $('#confirmBtn').disabled = (!!typeText && input.value.trim().toLowerCase() !== typeText.toLowerCase()) ||
       (reason && why.value.trim().length < 3);
@@ -3420,6 +3727,11 @@ function init() {
   $('#dashDate').textContent = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   $('#authYear').textContent = new Date().getFullYear();
 
+  if (Corrections.token()) Auth.showLanding();
+  window.addEventListener('hashchange', () => {
+    if (Corrections.token() && !Auth.mode) Auth.showLanding();
+  });
+
   // Wire Firebase auth state → admin view. (No demo seeding: real data only.)
   const startAuth = () => {
     window.FB.onAuth(user => {
@@ -3431,7 +3743,7 @@ function init() {
           document.body.classList.remove('mode-admin');
           if (Auth.mode === 'admin') { Auth.mode = null; State.adminDept = null; DataStore.unsubscribe(); }
           // (don't interrupt a vendor who has already opened one of these screens)
-          if (!['#authDept', '#authStatus'].some(id => $(id) && $(id).style.display === 'block')) Auth.showLanding();
+          if (!['#authDept', '#authStatus', '#authFixDone'].some(id => $(id) && $(id).style.display === 'block')) Auth.showLanding();
           if (Auth.denied) {
             Auth.denied = false;
             Auth.showAdminLogin();
@@ -3448,7 +3760,7 @@ function init() {
   setTimeout(() => {
     // (skip if someone has already moved on to a login or department screen)
     if (!document.body.classList.contains('mode-admin') && !document.body.classList.contains('mode-vendor') &&
-        !['#authAdminDept', '#authAdmin', '#authDept', '#authStatus'].some(id => $(id) && $(id).style.display === 'block')) {
+        !['#authAdminDept', '#authAdmin', '#authDept', '#authStatus', '#authFixDone'].some(id => $(id) && $(id).style.display === 'block')) {
       Auth.showLanding();
     }
   }, 1500);

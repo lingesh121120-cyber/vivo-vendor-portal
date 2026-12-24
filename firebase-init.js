@@ -35,6 +35,7 @@ setPersistence(auth, browserSessionPersistence).catch(() => {});
 
 let vendorsUnsub = null;
 let activityUnsub = null;
+let correctionsUnsub = null;
 
 // Small API surface used by script.js (a classic, non-module script).
 window.FB = {
@@ -94,6 +95,38 @@ window.FB = {
   unsubscribeVendors: () => {
     if (vendorsUnsub) { vendorsUnsub(); vendorsUnsub = null; }
     if (activityUnsub) { activityUnsub(); activityUnsub = null; }
+    if (correctionsUnsub) { correctionsUnsub(); correctionsUnsub = null; }
+  },
+
+  // Vendor corrections: path is <token>/<PAN>
+  subscribeCorrections: (cb) => {
+    correctionsUnsub = onValue(ref(db, 'corrections'), snap => cb(snap.val() || {}),
+      err => console.warn('Corrections not available:', err.code || err.message));
+  },
+  createCorrection: (path, entry, oldTokens) => {
+    const changes = { ['corrections/' + path]: { ...entry, by: auth.currentUser ? auth.currentUser.email : '', at: serverTimestamp() } };
+    oldTokens.forEach(t => { changes['corrections/' + t] = null; changes['correctionDocs/' + t] = null; });
+    return update(ref(db), changes);
+  },
+  removeCorrections: (tokens) => {
+    const changes = {};
+    tokens.forEach(t => { changes['corrections/' + t] = null; changes['correctionDocs/' + t] = null; });
+    return update(ref(db), changes);
+  },
+  getCorrection: (path) => get(ref(db, 'corrections/' + path)).then(s => s.val()),
+  getCorrectionDocs: (path) => get(ref(db, 'correctionDocs/' + path)).then(s => s.val() || {}),
+  // Vendor side: works once, before the link expires
+  submitCorrection: (path, data, docs) => {
+    const changes = { ['corrections/' + path + '/reply']: { at: serverTimestamp(), data } };
+    if (Object.keys(docs || {}).length) changes['correctionDocs/' + path] = docs;
+    return update(ref(db), changes);
+  },
+  // Admin accepts: vendor updated and the request removed in one step
+  acceptCorrection: (id, fields, docs, token) => {
+    const changes = { ['corrections/' + token]: null, ['correctionDocs/' + token]: null };
+    Object.keys(fields).forEach(k => { changes['vendors/' + id + '/' + k] = fields[k]; });
+    Object.keys(docs || {}).forEach(k => { changes['vendorDocs/' + id + '/' + k] = docs[k]; });
+    return update(ref(db), changes);
   },
 
   // Shared admin activity log (add-only). Email and time are checked by the rules.

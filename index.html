@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261224k" />
+  <link rel="stylesheet" href="style.css?v=20261224l" />
   <!-- Firebase bridge (connects the app to the database + admin login) -->
-  <script type="module" src="firebase-init.js?v=20261224k"></script>
+  <script type="module" src="firebase-init.js?v=20261224l"></script>
 </head>
 <body>
 
@@ -81,6 +81,33 @@
           <button type="submit" class="btn btn-primary w-full" id="statusBtn" style="justify-content:center;margin-top:14px">Check status</button>
         </form>
         <div id="statusResult" aria-live="polite"></div>
+      </div>
+    </div>
+
+    <!-- CORRECTIONS (vendor opened a private link from an admin) -->
+    <div id="authFix" style="display:none">
+      <button class="auth-back" onclick="Corrections.back()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+        Main page
+      </button>
+      <div class="auth-login-card">
+        <h2 class="auth-login-title">Correct Your Registration</h2>
+        <p class="auth-login-sub">Enter the PAN from your registration to open your details</p>
+        <form id="fixForm" onsubmit="Corrections.open(event)">
+          <div class="form-group" style="margin-bottom:6px">
+            <label for="fixPan">PAN Number</label>
+            <input class="form-input" type="text" id="fixPan" maxlength="20" placeholder="10-character PAN" autocomplete="off" />
+          </div>
+          <div class="auth-error" id="fixError" role="alert"></div>
+          <button type="submit" class="btn btn-primary w-full" id="fixBtn" style="justify-content:center;margin-top:14px">Open my details</button>
+        </form>
+      </div>
+    </div>
+    <div id="authFixDone" style="display:none">
+      <div class="auth-login-card">
+        <h2 class="auth-login-title">Corrections Sent</h2>
+        <p class="auth-login-sub">Thank you. The Vivo team will check your corrections before your registration is updated. This link cannot be used again.</p>
+        <button class="btn btn-primary w-full" style="justify-content:center" onclick="Auth.showLanding()">Done</button>
       </div>
     </div>
 
@@ -257,7 +284,7 @@
         <div class="vbb-sub" id="vbbSub">Fangs Technology Pvt Ltd</div>
       </div>
     </div>
-    <button class="btn btn-ghost" onclick="Auth.logout()">
+    <button class="btn btn-ghost" onclick="State.wizard.correction ? cancelOnboarding() : Auth.logout()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
       Exit
     </button>
@@ -506,6 +533,13 @@
       <button class="btn btn-ghost" type="button" onclick="Drafts.startOver()">Start over</button>
     </div>
 
+    <!-- Shown when a vendor is correcting a submitted registration -->
+    <div class="fix-box" id="fixBanner" style="display:none">
+      <strong>The Vivo team asked you to correct:</strong>
+      <p id="fixBannerNote"></p>
+      <p>Your registration changes only after they accept your corrections. Do not close this page before sending: changes are not saved in this browser.</p>
+    </div>
+
     <!-- WIZARD CONTAINER -->
     <div class="wizard-container">
       <!-- Step Sidebar -->
@@ -678,6 +712,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-container" id="toastContainer"></div>
 
-<script src="script.js?v=20261224k"></script>
+<script src="script.js?v=20261224l"></script>
 </body>
 </html>
