@@ -31,6 +31,7 @@ const DataStore = {
     this._subscribed = true;
     window.FB.subscribeVendors(list => {
       this.cache = list.map(normalizeVendor).filter(Boolean);
+      TaxIndex.syncSoon();
       updateSidebarBadges();
       // Refresh whichever admin page is showing
       if (State.currentPage === 'dashboard') renderDashboard();
@@ -45,6 +46,7 @@ const DataStore = {
   },
   unsubscribe() {
     this._subscribed = false;
+    clearTimeout(TaxIndex.timer);
     this.cache = [];
     if (window.FB) window.FB.unsubscribeVendors();
   },
@@ -54,8 +56,6 @@ const DataStore = {
     const dept = State.adminDept;
     return dept ? this.cache.filter(v => deptOf(v) === dept) : this.cache.slice();
   },
-  // Every department — used for GST/PAN duplicate checks
-  getAllDepts() { return this.cache.slice(); },
   get(id) { return this.cache.find(v => v.id === id); },
 
   // Admin create/update. Optimistically updates the cache, then writes to Firebase.
@@ -264,6 +264,75 @@ function friendlyAuthError(err) {
   if (code.includes('network')) return 'Network problem — check your internet connection.';
   return 'Sign-in failed. Please try again.';
 }
+
+/* ═══════════════════ DUPLICATE PAN / GST CHECK ═══════════════════
+   taxIndex/<department>/<pan|gst>/<number> = vendor id.
+   Vendors cannot read the vendor list, so they look up one exact number here.
+   The database rules refuse a submission whose number is already taken.
+   One company may register once in EACH department. */
+const TaxIndex = {
+  FIELDS: { panNumber: 'pan', gstNumber: 'gst' },
+  known: {},   // answers already fetched in this visit: path -> owner id or null
+  timer: null,
+
+  clean: value => String(value || '').trim().toUpperCase(),
+  path(key, value, dept) {
+    const n = this.clean(value);
+    const ok = key === 'panNumber' ? Validators.pan(n) : Validators.gst(n);
+    return n && ok ? `taxIndex/${dept}/${this.FIELDS[key]}/${n}` : null;
+  },
+  // Every index entry a vendor should have
+  entries(v) {
+    const out = {};
+    Object.keys(this.FIELDS).forEach(key => {
+      const p = this.path(key, v[key], deptOf(v));
+      if (p) out[p] = v.id;
+    });
+    return out;
+  },
+  message: (key, dept) => `This ${key === 'panNumber' ? 'PAN' : 'GST number'} is already registered with ${dept}. Please contact the Vivo team.`,
+
+  // Vendor side: true when another registration in this department has the number
+  isTaken(key, value) {
+    const p = this.path(key, value, deptOf(State.wizard.data));
+    return !!(p && this.known[p] && this.known[p] !== State.wizard.data.id);
+  },
+  async lookup(key, value) {
+    const p = this.path(key, value, deptOf(State.wizard.data));
+    if (!p || !window.FB) return false;
+    // If the lookup itself fails, the database rules still have the final say
+    try { this.known[p] = await window.FB.getTaxOwner(p); } catch (e) { return false; }
+    return this.isTaken(key, value);
+  },
+
+  // Admin side: keep the index matching the vendor list (edits, deletes, imports)
+  syncSoon() {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.sync(), 1500);
+  },
+  async sync() {
+    if (!DataStore._subscribed || !window.FB) return;
+    try {
+      const have = {};
+      const tree = await window.FB.getTaxIndex();
+      Object.keys(tree).forEach(d => Object.keys(tree[d]).forEach(t => Object.keys(tree[d][t]).forEach(n => {
+        have[`taxIndex/${d}/${t}/${n}`] = tree[d][t][n];
+      })));
+      if (!DataStore._subscribed) return; // signed out while loading
+      const want = {};
+      DataStore.cache.filter(v => v.status !== 'draft')
+        .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+        .forEach(v => Object.keys(this.entries(v)).forEach(p => {
+          // Two records already share a number: keep the current owner, else the oldest
+          if (!want[p] || have[p] === v.id) want[p] = v.id;
+        }));
+      const changes = {};
+      Object.keys(want).forEach(p => { if (have[p] !== want[p]) changes[p] = want[p]; });
+      Object.keys(have).forEach(p => { if (!want[p]) changes[p] = null; });
+      if (Object.keys(changes).length) await window.FB.updateTaxIndex(changes);
+    } catch (e) { console.warn('PAN/GST index not updated:', e.code || e.message); }
+  }
+};
 
 /* ═══════════════════ VENDOR DRAFTS ═══════════════════
    One unfinished registration per department, kept in this browser only.
@@ -1764,12 +1833,22 @@ function validateFieldLive(key, value, el) {
     if ((key === 'yearEstablished') && !Validators.year(value)) { valid = false; msg = 'Enter a valid year'; }
     // Duplicate detection
     if (valid && key === 'gstNumber' && Validators.gst(value)) {
-      const dup = DataStore.getAllDepts().find(v => v.id !== State.wizard.data.id && (v.gstNumber || '').toUpperCase() === value.toUpperCase());
+      const dup = DataStore.getAll().find(v => v.id !== State.wizard.data.id && (v.gstNumber || '').toUpperCase() === value.toUpperCase());
       if (dup) { valid = false; msg = `Duplicate GST — already registered to ${dup.companyName}`; }
     }
     if (valid && key === 'panNumber' && Validators.pan(value)) {
-      const dup = DataStore.getAllDepts().find(v => v.id !== State.wizard.data.id && (v.panNumber || '').toUpperCase() === value.toUpperCase());
+      const dup = DataStore.getAll().find(v => v.id !== State.wizard.data.id && (v.panNumber || '').toUpperCase() === value.toUpperCase());
       if (dup) { valid = false; msg = `Duplicate PAN — already registered to ${dup.companyName}`; }
+    }
+    if (valid && Auth.mode === 'vendor' && TaxIndex.FIELDS[key]) {
+      const dept = deptOf(State.wizard.data);
+      const p = TaxIndex.path(key, value, dept);
+      if (TaxIndex.isTaken(key, value)) { valid = false; msg = TaxIndex.message(key, dept); }
+      else if (p && !(p in TaxIndex.known)) {
+        TaxIndex.lookup(key, value).then(taken => {
+          if (taken && el.isConnected && el.value === value) validateFieldLive(key, value, el);
+        });
+      }
     }
   }
   el.classList.toggle('error', !valid);
@@ -2050,7 +2129,7 @@ function saveDraft() {
   toast('Draft saved successfully', 'success');
 }
 
-function submitVendor() {
+async function submitVendor() {
   if (!saveCurrentStepData(true)) return;
   if (!State.wizard.data.declAgree) {
     toast('Please confirm the declaration to submit', 'error');
@@ -2068,9 +2147,28 @@ function submitVendor() {
   const btn = document.querySelector('#wizardContent .wizard-nav .btn-primary');
   if (btn) { btn.disabled = true; btn.textContent = 'Submitting…'; }
 
+  if (isVendor) {
+    d.panNumber = TaxIndex.clean(d.panNumber);
+    if (d.gstNumber) d.gstNumber = TaxIndex.clean(d.gstNumber);
+    const taken = await Promise.all(Object.keys(TaxIndex.FIELDS).map(k => TaxIndex.lookup(k, d[k])));
+    if (State.wizard.data !== d) return; // left the form while checking
+    if (taken.some(Boolean)) {
+      const key = Object.keys(TaxIndex.FIELDS)[taken.indexOf(true)];
+      State.wizard.step = WIZARD_STEPS.findIndex(s => s.id === 'legal');
+      renderWizardSteps();
+      renderWizardStep();
+      Object.keys(TaxIndex.FIELDS).forEach(k => {
+        const el = document.querySelector(`#wizardContent [data-key="${k}"]`);
+        if (el) validateFieldLive(k, d[k] || '', el);
+      });
+      toast(TaxIndex.message(key, deptOf(d)), 'error', 7000);
+      return;
+    }
+  }
+
   // Write to Firebase (vendor = unauthenticated create; admin = authenticated write)
   const filesToSave = State.wizard.docFiles || {};
-  window.FB.submitVendor(d.id, d, filesToSave)
+  window.FB.submitVendor(d.id, d, filesToSave, isVendor ? TaxIndex.entries(d) : {})
     .then(() => {
       DataStore.logActivity(`New vendor <strong>${esc(d.companyName)}</strong> submitted for review`, 'green');
       if (isVendor) {

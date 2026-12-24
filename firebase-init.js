@@ -43,8 +43,9 @@ window.FB = {
   // Write the full vendor object at vendors/<id>
   setVendor: (id, obj) => set(ref(db, 'vendors/' + id), obj),
   // New submission: vendor + documents saved together, so it either all works or none does
-  submitVendor: (id, obj, docs) => {
-    const changes = { ['vendors/' + id]: obj };
+  // taxEntries reserves the PAN/GST, so a duplicate makes the whole submission fail
+  submitVendor: (id, obj, docs, taxEntries) => {
+    const changes = { ['vendors/' + id]: obj, ...taxEntries };
     Object.keys(docs || {}).forEach(k => { changes['vendorDocs/' + id + '/' + k] = docs[k]; });
     return update(ref(db), changes);
   },
@@ -55,6 +56,11 @@ window.FB = {
   setVendorDocs: (id, obj) => update(ref(db, 'vendorDocs/' + id), obj),
   getVendorDocs: (id) => get(ref(db, 'vendorDocs/' + id)).then(s => s.val() || {}),
   removeVendorDocs: (id) => remove(ref(db, 'vendorDocs/' + id)),
+
+  // PAN/GST duplicate index. Vendors may only look up one exact number.
+  getTaxOwner: (path) => get(ref(db, path)).then(s => s.val()),
+  getTaxIndex: () => get(ref(db, 'taxIndex')).then(s => s.val() || {}),
+  updateTaxIndex: (changes) => update(ref(db), changes),
 
   // Live listener: cb receives the full vendor array on every change
   subscribeVendors: (cb, onDenied) => {

@@ -42,6 +42,20 @@
       }
     },
 
+    "taxIndex": {
+      ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)",
+
+      "$dept": {
+        "$type": {
+          "$number": {
+            ".read": true,
+            ".write": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)) || (!data.exists() && newData.isString() && !root.child('vendors').child(newData.val()).exists() && newData.parent().parent().parent().parent().child('vendors').child(newData.val()).child('department').val() === $dept && newData.parent().parent().parent().parent().child('vendors').child(newData.val()).child($type === 'pan' ? 'panNumber' : 'gstNumber').val() === $number)",
+            ".validate": "($dept === 'Marcom' || $dept === 'Branding') && (($type === 'pan' && $number.matches(/^[A-Z]{5}[0-9]{4}[A-Z]$/)) || ($type === 'gst' && $number.matches(/^[0-9A-Z]{15}$/))) && newData.isString() && newData.val().matches(/^v_[a-z0-9]{8,30}$/)"
+          }
+        }
+      }
+    },
+
     "vendorDocs": {
       ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)",
 
