@@ -3,11 +3,29 @@
     ".read": false,
     ".write": false,
 
+    "admins": {
+      ".read": "auth != null && auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1'",
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1'",
+        ".validate": "$uid.matches(/^[A-Za-z0-9]{20,40}$/) && (newData.val() === true || newData.val() === 'Marcom' || newData.val() === 'Branding')"
+      }
+    },
+
+    "adminNames": {
+      ".read": "auth != null && auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1'",
+      "$uid": {
+        ".write": "auth != null && auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1'",
+        ".validate": "$uid.matches(/^[A-Za-z0-9]{20,40}$/) && newData.isString() && newData.val().length <= 200"
+      }
+    },
+
     "vendors": {
-      ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)",
+      ".indexOn": ["department"],
+      ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true || ((root.child('admins').child(auth.uid).val() === 'Marcom' || root.child('admins').child(auth.uid).val() === 'Branding') && query.orderByChild === 'department' && query.equalTo === root.child('admins').child(auth.uid).val()))",
 
       "$vendorId": {
-        ".write": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)) || (!data.exists() && newData.exists() && newData.child('status').val() === 'submitted')",
+        ".write": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)) || (auth != null && (root.child('admins').child(auth.uid).val() === 'Marcom' || root.child('admins').child(auth.uid).val() === 'Branding') && (!data.exists() || data.child('department').val() === root.child('admins').child(auth.uid).val()) && (!newData.exists() || newData.child('department').val() === root.child('admins').child(auth.uid).val())) || (!data.exists() && newData.exists() && newData.child('status').val() === 'submitted')",
         ".validate": "$vendorId.matches(/^v_[a-z0-9]{8,30}$/) && newData.hasChildren(['id', 'companyName', 'status'])",
 
         "id": { ".validate": "newData.val() === $vendorId" },
@@ -16,7 +34,7 @@
         "declAgree": { ".validate": "newData.isBoolean()" },
         "statusLog": {
           "$entry": {
-            ".validate": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)) && $entry.matches(/^l_[a-z0-9]{8,30}$/) && newData.hasChildren(['status', 'by', 'at'])",
+            ".validate": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).val() === 'Marcom' || root.child('admins').child(auth.uid).val() === 'Branding')) && $entry.matches(/^l_[a-z0-9]{8,30}$/) && newData.hasChildren(['status', 'by', 'at'])",
             "status": { ".validate": "newData.isString() && newData.val().matches(/^(draft|submitted|pending|approved|rejected|blacklisted|archived)$/)" },
             "reason": { ".validate": "newData.isString() && newData.val().length <= 500" },
             "by": { ".validate": "newData.isString() && newData.val().length <= 200" },
@@ -53,10 +71,11 @@
     },
 
     "activity": {
-      ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)",
+      ".indexOn": ["dept"],
+      ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true || ((root.child('admins').child(auth.uid).val() === 'Marcom' || root.child('admins').child(auth.uid).val() === 'Branding') && query.orderByChild === 'dept' && query.equalTo === root.child('admins').child(auth.uid).val()))",
 
       "$entry": {
-        ".write": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)) && !data.exists() && newData.exists()",
+        ".write": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).val() === newData.child('dept').val())) && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() != null) && !data.exists() && newData.exists()",
         ".validate": "newData.hasChildren(['action', 'by', 'at'])",
         "action": { ".validate": "newData.isString() && newData.val().matches(/^(approved|pending|rejected|blacklisted|archived|updated|draft|duplicated|deleted|cleared|backup|restored|exported|fixallowed|fixcancelled|fixaccepted|fixdeclined)$/)" },
         "by": { ".validate": "newData.val() === auth.token.email" },
@@ -69,57 +88,24 @@
     },
 
     "corrections": {
-      ".read": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true))",
+      ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)",
 
-      "$token": {
-        ".write": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true))",
+      "$dept": {
+        ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).val() === $dept)",
+        ".write": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).val() === $dept)",
 
-        "$pan": {
-          ".read": "data.child('expires').val() > now && !data.child('reply').exists()",
-          ".validate": "$token.matches(/^[a-f0-9]{32}$/) && $pan.matches(/^[A-Z]{5}[0-9]{4}[A-Z]$/) && newData.hasChildren(['vendorId', 'dept', 'note', 'by', 'at', 'expires', 'data'])",
-          "vendorId": { ".validate": "newData.isString() && root.child('vendors').child(newData.val()).exists()" },
-          "dept": { ".validate": "newData.val() === 'Marcom' || newData.val() === 'Branding'" },
-          "note": { ".validate": "newData.isString() && newData.val().length <= 500" },
-          "by": { ".validate": "newData.val() === auth.token.email" },
-          "at": { ".validate": "newData.val() === now" },
-          "expires": { ".validate": "newData.isNumber() && newData.val() <= now + 691200000" },
-          "data": {
-            "id": { ".validate": false },
-            "status": { ".validate": false },
-            "department": { ".validate": false },
-            "createdAt": { ".validate": false },
-            "updatedAt": { ".validate": false },
-            "statusLog": { ".validate": false },
-            "declAgree": { ".validate": "newData.isBoolean()" },
-            "projects": {
-              "$i": {
-                ".validate": "$i.matches(/^([0-9]|[1-4][0-9])$/) && newData.hasChildren()",
-                "description": { ".validate": "newData.isString() && newData.val().length <= 5000" },
-                "$field": { ".validate": "$field.matches(/^(brand|link|status|startDate|endDate)$/) && newData.isString() && newData.val().length <= 500" }
-              }
-            },
-    
-            "documents": {
-              "$doc": {
-                ".validate": "$doc.matches(/^(companyReg|gstCert|panCard|aadhaar|addressProof|vendorAgreement|gstInvoice|companyProfile|msme|cancelledCheque|bankStatement|nda|compliance|droneLicense|factoryLicense|labourLicense|insurance|safetyCert|workPhotos)$/) && newData.hasChildren(['name'])",
-                "name": { ".validate": "newData.isString() && newData.val().length <= 255" },
-                "size": { ".validate": "newData.isString() && newData.val().length <= 20" },
-                "uploadedAt": { ".validate": "newData.isNumber()" },
-                "$other": { ".validate": false }
-              }
-            },
-    
-            "$field": {
-              ".validate": "($field.matches(/^(brandName|businessType|yearEstablished|contactPerson|designation|mobile|contactPerson2|designation2|mobile2|contactPerson3|designation3|mobile3|email|city|hasWebsite|website|hasInstagram|instagram|hasYoutube|youtube|yearsExperience|teamSize|portfolioLink|droneModel|gimbal|recordingResolution|frameRates|turnaroundTime|deliveryFormats|rawFootage|editableFiles|editingStyle|urgentDelivery|weekendAvailability|tightDeadline|communicationPlatform|feedbackMethod|responseTime|fileSharingPlatform|productionCost|travelCharges|rateCard|gstIncluded|paymentTerms|currency|accountHolder|bankName|accountNumber|ifsc|gstNumber|panNumber|vendorName|authorizedSignatory|declarationDate|companyName|productionSetup|workshopArea|maxPrintWidth|dailyCapacity|designTeam|samplesProvided|installationTeam|storesAtOnce|siteRecce|ownTransport|nightWork|heightSafety|electricalWork|warrantyPeriod|maintenanceSupport)$/) && newData.isString() && newData.val().length <= 500) || ($field.matches(/^(natureOfServices|officeAddress|majorClients|contentSpecialization|uniqueStrengths|bestVideos|rateDetails)$/) && newData.isString() && newData.val().length <= 5000) || ($field.matches(/^(primaryCamera|backupCamera|lens|lighting|audio|editingSoftware|aiTools|motionGraphics|colourGrading|brandingServices|signageTypes|materials|printingMachines|fabricationMachines|coverageAreas)$/) && newData.hasChildren())",
-              "$i": { ".validate": "$i.matches(/^([0-9]|[1-4][0-9])$/) && newData.isString() && newData.val().length <= 200" }
-            }
-          },
-          "reply": {
-            ".write": "!data.exists() && newData.exists() && data.parent().child('expires').val() > now",
-            ".validate": "newData.hasChildren(['at', 'data'])",
+        "$token": {
+
+          "$pan": {
+            ".read": "data.child('expires').val() > now && !data.child('reply').exists()",
+            ".validate": "$token.matches(/^[a-f0-9]{32}$/) && $pan.matches(/^[A-Z]{5}[0-9]{4}[A-Z]$/) && newData.hasChildren(['vendorId', 'dept', 'note', 'by', 'at', 'expires', 'data'])",
+            "vendorId": { ".validate": "newData.isString() && root.child('vendors').child(newData.val()).child('department').val() === $dept" },
+            "dept": { ".validate": "newData.val() === $dept && ($dept === 'Marcom' || $dept === 'Branding')" },
+            "note": { ".validate": "newData.isString() && newData.val().length <= 500" },
+            "by": { ".validate": "newData.val() === auth.token.email" },
             "at": { ".validate": "newData.val() === now" },
+            "expires": { ".validate": "newData.isNumber() && newData.val() <= now + 691200000" },
             "data": {
-              ".validate": "newData.hasChildren(['companyName'])",
               "id": { ".validate": false },
               "status": { ".validate": false },
               "department": { ".validate": false },
@@ -150,24 +136,65 @@
                 "$i": { ".validate": "$i.matches(/^([0-9]|[1-4][0-9])$/) && newData.isString() && newData.val().length <= 200" }
               }
             },
+            "reply": {
+              ".write": "!data.exists() && newData.exists() && data.parent().child('expires').val() > now",
+              ".validate": "newData.hasChildren(['at', 'data'])",
+              "at": { ".validate": "newData.val() === now" },
+              "data": {
+                ".validate": "newData.hasChildren(['companyName'])",
+                "id": { ".validate": false },
+                "status": { ".validate": false },
+                "department": { ".validate": false },
+                "createdAt": { ".validate": false },
+                "updatedAt": { ".validate": false },
+                "statusLog": { ".validate": false },
+                "declAgree": { ".validate": "newData.isBoolean()" },
+                "projects": {
+                  "$i": {
+                    ".validate": "$i.matches(/^([0-9]|[1-4][0-9])$/) && newData.hasChildren()",
+                    "description": { ".validate": "newData.isString() && newData.val().length <= 5000" },
+                    "$field": { ".validate": "$field.matches(/^(brand|link|status|startDate|endDate)$/) && newData.isString() && newData.val().length <= 500" }
+                  }
+                },
+        
+                "documents": {
+                  "$doc": {
+                    ".validate": "$doc.matches(/^(companyReg|gstCert|panCard|aadhaar|addressProof|vendorAgreement|gstInvoice|companyProfile|msme|cancelledCheque|bankStatement|nda|compliance|droneLicense|factoryLicense|labourLicense|insurance|safetyCert|workPhotos)$/) && newData.hasChildren(['name'])",
+                    "name": { ".validate": "newData.isString() && newData.val().length <= 255" },
+                    "size": { ".validate": "newData.isString() && newData.val().length <= 20" },
+                    "uploadedAt": { ".validate": "newData.isNumber()" },
+                    "$other": { ".validate": false }
+                  }
+                },
+        
+                "$field": {
+                  ".validate": "($field.matches(/^(brandName|businessType|yearEstablished|contactPerson|designation|mobile|contactPerson2|designation2|mobile2|contactPerson3|designation3|mobile3|email|city|hasWebsite|website|hasInstagram|instagram|hasYoutube|youtube|yearsExperience|teamSize|portfolioLink|droneModel|gimbal|recordingResolution|frameRates|turnaroundTime|deliveryFormats|rawFootage|editableFiles|editingStyle|urgentDelivery|weekendAvailability|tightDeadline|communicationPlatform|feedbackMethod|responseTime|fileSharingPlatform|productionCost|travelCharges|rateCard|gstIncluded|paymentTerms|currency|accountHolder|bankName|accountNumber|ifsc|gstNumber|panNumber|vendorName|authorizedSignatory|declarationDate|companyName|productionSetup|workshopArea|maxPrintWidth|dailyCapacity|designTeam|samplesProvided|installationTeam|storesAtOnce|siteRecce|ownTransport|nightWork|heightSafety|electricalWork|warrantyPeriod|maintenanceSupport)$/) && newData.isString() && newData.val().length <= 500) || ($field.matches(/^(natureOfServices|officeAddress|majorClients|contentSpecialization|uniqueStrengths|bestVideos|rateDetails)$/) && newData.isString() && newData.val().length <= 5000) || ($field.matches(/^(primaryCamera|backupCamera|lens|lighting|audio|editingSoftware|aiTools|motionGraphics|colourGrading|brandingServices|signageTypes|materials|printingMachines|fabricationMachines|coverageAreas)$/) && newData.hasChildren())",
+                  "$i": { ".validate": "$i.matches(/^([0-9]|[1-4][0-9])$/) && newData.isString() && newData.val().length <= 200" }
+                }
+              },
+              "$other": { ".validate": false }
+            },
             "$other": { ".validate": false }
-          },
-          "$other": { ".validate": false }
+          }
         }
       }
     },
 
     "correctionDocs": {
-      ".read": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true))",
+      ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)",
 
-      "$token": {
-        ".write": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true))",
+      "$dept": {
+        ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).val() === $dept)",
+        ".write": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).val() === $dept)",
 
-        "$pan": {
-          ".write": "!data.exists() && newData.exists() && root.child('corrections').child($token).child($pan).child('expires').val() > now && !root.child('corrections').child($token).child($pan).child('reply').exists() && newData.parent().parent().parent().child('corrections').child($token).child($pan).child('reply').exists()",
+        "$token": {
 
-          "$doc": {
-            ".validate": "$doc.matches(/^(companyReg|gstCert|panCard|aadhaar|addressProof|vendorAgreement|gstInvoice|companyProfile|msme|cancelledCheque|bankStatement|nda|compliance|droneLicense|factoryLicense|labourLicense|insurance|safetyCert|workPhotos)$/) && newData.isString() && newData.val().length <= 1400000 && (newData.val().beginsWith('data:application/pdf;base64,') || newData.val().beginsWith('data:image/jpeg;base64,') || newData.val().beginsWith('data:image/png;base64,') || newData.val().beginsWith('data:application/msword;base64,') || newData.val().beginsWith('data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,') || newData.val().beginsWith('data:application/zip;base64,') || newData.val().beginsWith('data:application/x-zip-compressed;base64,') || newData.val().beginsWith('data:application/octet-stream;base64,'))"
+          "$pan": {
+            ".write": "!data.exists() && newData.exists() && root.child('corrections').child($dept).child($token).child($pan).child('expires').val() > now && !root.child('corrections').child($dept).child($token).child($pan).child('reply').exists() && newData.parent().parent().parent().parent().child('corrections').child($dept).child($token).child($pan).child('reply').exists()",
+
+            "$doc": {
+              ".validate": "$doc.matches(/^(companyReg|gstCert|panCard|aadhaar|addressProof|vendorAgreement|gstInvoice|companyProfile|msme|cancelledCheque|bankStatement|nda|compliance|droneLicense|factoryLicense|labourLicense|insurance|safetyCert|workPhotos)$/) && newData.isString() && newData.val().length <= 1400000 && (newData.val().beginsWith('data:application/pdf;base64,') || newData.val().beginsWith('data:image/jpeg;base64,') || newData.val().beginsWith('data:image/png;base64,') || newData.val().beginsWith('data:application/msword;base64,') || newData.val().beginsWith('data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,') || newData.val().beginsWith('data:application/zip;base64,') || newData.val().beginsWith('data:application/x-zip-compressed;base64,') || newData.val().beginsWith('data:application/octet-stream;base64,'))"
+            }
           }
         }
       }
@@ -177,10 +204,12 @@
       ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)",
 
       "$dept": {
+        ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).val() === $dept)",
+
         "$type": {
           "$number": {
             ".read": true,
-            ".write": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)) || (!data.exists() && newData.isString() && !root.child('vendors').child(newData.val()).exists() && newData.parent().parent().parent().parent().child('vendors').child(newData.val()).child('department').val() === $dept && newData.parent().parent().parent().parent().child('vendors').child(newData.val()).child($type === 'pan' ? 'panNumber' : 'gstNumber').val() === $number)",
+            ".write": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).val() === $dept)) || (!data.exists() && newData.isString() && !root.child('vendors').child(newData.val()).exists() && newData.parent().parent().parent().parent().child('vendors').child(newData.val()).child('department').val() === $dept && newData.parent().parent().parent().parent().child('vendors').child(newData.val()).child($type === 'pan' ? 'panNumber' : 'gstNumber').val() === $number)",
             ".validate": "($dept === 'Marcom' || $dept === 'Branding') && (($type === 'pan' && $number.matches(/^[A-Z]{5}[0-9]{4}[A-Z]$/)) || ($type === 'gst' && $number.matches(/^[0-9A-Z]{15}$/))) && newData.isString() && newData.val().matches(/^v_[a-z0-9]{8,30}$/)"
           }
         }
@@ -195,7 +224,7 @@
           ".read": true,
 
           "$dept": {
-            ".write": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)) || (!data.exists() && newData.val() === 'received' && !root.child('taxIndex').child($dept).child('pan').child($pan).exists() && newData.parent().parent().parent().parent().child('taxIndex').child($dept).child('pan').child($pan).exists())",
+            ".write": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).val() === $dept)) || (!data.exists() && newData.val() === 'received' && !root.child('taxIndex').child($dept).child('pan').child($pan).exists() && newData.parent().parent().parent().parent().child('taxIndex').child($dept).child('pan').child($pan).exists())",
             ".validate": "($dept === 'Marcom' || $dept === 'Branding') && $pan.matches(/^[A-Z]{5}[0-9]{4}[A-Z]$/) && $mobile.matches(/^[6-9][0-9]{9}$/) && newData.isString() && newData.val().matches(/^(received|review|approved|declined|closed)$/)"
           }
         }
@@ -206,7 +235,8 @@
       ".read": "auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)",
 
       "$vendorId": {
-        ".write": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)) || (!data.exists() && newData.exists() && newData.parent().parent().child('vendors').child($vendorId).child('status').val() === 'submitted')",
+        ".read": "auth != null && (root.child('admins').child(auth.uid).val() === 'Marcom' || root.child('admins').child(auth.uid).val() === 'Branding') && root.child('vendors').child($vendorId).child('department').val() === root.child('admins').child(auth.uid).val()",
+        ".write": "(auth != null && (auth.uid === 'rs5MyZzPimMjuTTwouP7bnGuyjr1' || root.child('admins').child(auth.uid).val() === true)) || (auth != null && (root.child('admins').child(auth.uid).val() === 'Marcom' || root.child('admins').child(auth.uid).val() === 'Branding') && root.child('vendors').child($vendorId).child('department').val() === root.child('admins').child(auth.uid).val()) || (auth != null && (root.child('admins').child(auth.uid).val() === 'Marcom' || root.child('admins').child(auth.uid).val() === 'Branding') && !root.child('vendors').child($vendorId).exists() && newData.parent().parent().child('vendors').child($vendorId).child('department').val() === root.child('admins').child(auth.uid).val()) || (!data.exists() && newData.exists() && newData.parent().parent().child('vendors').child($vendorId).child('status').val() === 'submitted')",
 
         "$doc": {
           ".validate": "$doc.matches(/^(companyReg|gstCert|panCard|aadhaar|addressProof|vendorAgreement|gstInvoice|companyProfile|msme|cancelledCheque|bankStatement|nda|compliance|droneLicense|factoryLicense|labourLicense|insurance|safetyCert|workPhotos)$/) && newData.isString() && newData.val().length <= 1400000 && (newData.val().beginsWith('data:application/pdf;base64,') || newData.val().beginsWith('data:image/jpeg;base64,') || newData.val().beginsWith('data:image/png;base64,') || newData.val().beginsWith('data:application/msword;base64,') || newData.val().beginsWith('data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,') || newData.val().beginsWith('data:application/zip;base64,') || newData.val().beginsWith('data:application/x-zip-compressed;base64,') || newData.val().beginsWith('data:application/octet-stream;base64,'))"

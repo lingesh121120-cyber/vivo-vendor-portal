@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261224l" />
+  <link rel="stylesheet" href="style.css?v=20261224m" />
   <!-- Firebase bridge (connects the app to the database + admin login) -->
-  <script type="module" src="firebase-init.js?v=20261224l"></script>
+  <script type="module" src="firebase-init.js?v=20261224m"></script>
 </head>
 <body>
 
@@ -260,10 +260,10 @@
 
   <div class="sidebar-footer">
     <div class="sidebar-user">
-      <div class="user-avatar">L</div>
+      <div class="user-avatar" id="userAvatar">A</div>
       <div class="user-info">
-        <span class="user-name">LEE</span>
-        <span class="user-role">Super Admin</span>
+        <span class="user-name" id="userName">Admin</span>
+        <span class="user-role" id="userRole"></span>
       </div>
       <button class="logout-btn" onclick="Auth.logout()" title="Logout">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
@@ -627,7 +627,7 @@
       </div>
       <div class="glass-card settings-card">
         <h3>Data Management</h3>
-        <p class="text-muted">A full backup has every vendor in both departments and all their documents. It contains bank details and ID papers, so keep the file somewhere private.</p>
+        <p class="text-muted" id="backupInfo">A full backup has every vendor in both departments and all their documents. It contains bank details and ID papers, so keep the file somewhere private.</p>
         <p class="text-muted" id="backupStatus" role="status"></p>
         <div class="settings-actions">
           <button class="btn btn-primary" onclick="Backup.download()">Download Full Backup</button>
@@ -635,6 +635,33 @@
           <button class="btn btn-secondary" onclick="exportVendorList()">Export Vendor List (CSV)</button>
           <button class="btn btn-danger" onclick="confirmClearData()">Clear All Data</button>
         </div>
+      </div>
+      <!-- Shown to the owner only -->
+      <div class="glass-card settings-card" id="teamCard" style="display:none">
+        <h3>Team Access</h3>
+        <div id="teamList"></div>
+        <form id="teamForm" onsubmit="Team.add(event)" novalidate>
+          <p class="text-muted">First create their login in Firebase: Authentication, Users, Add user. Then copy its User UID here.</p>
+          <div class="form-group">
+            <label for="teamName">Name or Email</label>
+            <input type="text" class="form-input" id="teamName" maxlength="200" autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label for="teamUid">User UID</label>
+            <input type="text" class="form-input" id="teamUid" maxlength="60" autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label for="teamAccess">Can Manage</label>
+            <select class="form-select" id="teamAccess">
+              <option value="">Choose</option>
+              <option value="Marcom">Marcom only</option>
+              <option value="Branding">Branding only</option>
+              <option value="all">Both departments</option>
+            </select>
+          </div>
+          <div class="auth-error" id="teamError" role="alert"></div>
+          <button type="submit" class="btn btn-primary">Give Access</button>
+        </form>
       </div>
       <div class="glass-card settings-card">
         <h3>Change Password</h3>
@@ -712,6 +739,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-container" id="toastContainer"></div>
 
-<script src="script.js?v=20261224l"></script>
+<script src="script.js?v=20261224m"></script>
 </body>
 </html>

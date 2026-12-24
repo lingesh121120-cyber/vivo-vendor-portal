@@ -13,7 +13,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-auth.js";
 import {
   getDatabase, ref, set, remove, onValue, get, update,
-  push, query, orderByKey, limitToLast, serverTimestamp
+  push, query, orderByKey, orderByChild, equalTo, limitToLast, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-database.js";
 
 const firebaseConfig = {
@@ -51,6 +51,13 @@ window.FB = {
     await updatePassword(user, next);
   },
 
+  // What this login may manage: true (both), 'Marcom', 'Branding', or null
+  getAccess: () => get(ref(db, 'admins/' + auth.currentUser.uid)).then(s => s.val()),
+  // Owner only
+  getTeam: () => Promise.all([get(ref(db, 'admins')), get(ref(db, 'adminNames'))])
+    .then(([a, n]) => ({ admins: a.val() || {}, names: n.val() || {} })),
+  setAccess: (uid, access, name) => update(ref(db), { ['admins/' + uid]: access, ['adminNames/' + uid]: name }),
+
   // Write the full vendor object at vendors/<id>
   setVendor: (id, obj) => set(ref(db, 'vendors/' + id), obj),
   // New submission: vendor + documents saved together, so it either all works or none does
@@ -68,7 +75,8 @@ window.FB = {
     Object.keys(docs || {}).forEach(k => { changes['vendorDocs/' + id + '/' + k] = docs[k]; });
     return update(ref(db), changes);
   },
-  removeVendor: (id) => remove(ref(db, 'vendors/' + id)),
+  // Vendor and documents together, so no ID papers are left behind
+  removeVendor: (id) => update(ref(db), { ['vendors/' + id]: null, ['vendorDocs/' + id]: null }),
 
   // Document files (base64) live separately under vendorDocs/<id>, loaded on demand.
   // update() merges keys so admin edits don't wipe existing files.
@@ -78,15 +86,16 @@ window.FB = {
 
   // PAN/GST duplicate index. Vendors may only look up one exact number.
   getTaxOwner: (path) => get(ref(db, path)).then(s => s.val()),
-  getTaxIndex: () => get(ref(db, 'taxIndex')).then(s => s.val() || {}),
+  getTaxIndex: (dept) => get(ref(db, dept ? 'taxIndex/' + dept : 'taxIndex')).then(s => dept ? { [dept]: s.val() || {} } : s.val() || {}),
   // Status check: needs the exact PAN and mobile number
   getVendorStatus: (path) => get(ref(db, path)).then(s => s.val()),
   getAllVendorStatus: () => get(ref(db, 'vendorStatus')).then(s => s.val() || {}),
   updateLookups: (changes) => update(ref(db), changes),
 
   // Live listener: cb receives the full vendor array on every change
-  subscribeVendors: (cb, onDenied) => {
-    const r = ref(db, 'vendors');
+  // dept: only that department's vendors (all that a single-department admin may read)
+  subscribeVendors: (cb, onDenied, dept) => {
+    const r = dept ? query(ref(db, 'vendors'), orderByChild('department'), equalTo(dept)) : ref(db, 'vendors');
     vendorsUnsub = onValue(r, snap => {
       const val = snap.val() || {};
       cb(Object.keys(val).map(k => ({ ...val[k], id: k })));
@@ -98,9 +107,9 @@ window.FB = {
     if (correctionsUnsub) { correctionsUnsub(); correctionsUnsub = null; }
   },
 
-  // Vendor corrections: path is <token>/<PAN>
-  subscribeCorrections: (cb) => {
-    correctionsUnsub = onValue(ref(db, 'corrections'), snap => cb(snap.val() || {}),
+  // Vendor corrections: path is <department>/<token>/<PAN>
+  subscribeCorrections: (cb, dept) => {
+    correctionsUnsub = onValue(ref(db, dept ? 'corrections/' + dept : 'corrections'), snap => cb(dept ? { [dept]: snap.val() || {} } : snap.val() || {}),
       err => console.warn('Corrections not available:', err.code || err.message));
   },
   createCorrection: (path, entry, oldTokens) => {
@@ -133,8 +142,9 @@ window.FB = {
   addActivity: (entry) => set(push(ref(db, 'activity')), {
     ...entry, by: auth.currentUser ? auth.currentUser.email : '', at: serverTimestamp()
   }),
-  subscribeActivity: (cb) => {
-    activityUnsub = onValue(query(ref(db, 'activity'), orderByKey(), limitToLast(200)),
+  subscribeActivity: (cb, dept) => {
+    activityUnsub = onValue(dept ? query(ref(db, 'activity'), orderByChild('dept'), equalTo(dept), limitToLast(200))
+      : query(ref(db, 'activity'), orderByKey(), limitToLast(200)),
       snap => cb(Object.values(snap.val() || {})),
       err => console.warn('Activity log not available:', err.code || err.message));
   }

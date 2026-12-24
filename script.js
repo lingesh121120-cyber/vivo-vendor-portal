@@ -29,6 +29,7 @@ const DataStore = {
   subscribe() {
     if (this._subscribed || !window.FB) return;
     this._subscribed = true;
+    const only = Auth.onlyDept();
     window.FB.subscribeVendors(list => {
       this.cache = list.map(normalizeVendor).filter(Boolean);
       this._loaded = true;
@@ -45,20 +46,21 @@ const DataStore = {
       // Signed in, but the database rules say this account is not an admin
       Auth.denied = true; // message is shown once sign-out completes
       Auth.logout();
-    });
+    }, only);
     window.FB.subscribeCorrections(tree => {
       Corrections.load(tree);
       updateSidebarBadges();
-    });
+    }, only);
     window.FB.subscribeActivity(list => {
       this.activity = list;
       if (State.currentPage === 'dashboard') renderActivityTimeline();
-    });
+    }, only);
   },
   unsubscribe() {
     this._subscribed = false;
     this._loaded = false;
     clearTimeout(TaxIndex.timer);
+    TaxIndex.statusKnown = {};
     this.cache = [];
     this.activity = [];
     Corrections.list = [];
@@ -98,7 +100,6 @@ const DataStore = {
       return false;
     }
     this.cache = this.cache.filter(v => v.id !== id);
-    window.FB.removeVendorDocs(id).catch(() => {});
     return true;
   },
   // Admin "Clear all" — removes every vendor (and documents) in the CURRENT department only
@@ -106,10 +107,7 @@ const DataStore = {
   // Resolves to { deleted, failed } counts
   async clearAll(backedUp) {
     const ids = this.getAll().map(v => v.id).filter(id => backedUp.includes(id));
-    const done = await Promise.all(ids.map(id => window.FB.removeVendor(id).then(() => {
-      window.FB.removeVendorDocs(id).catch(() => {});
-      return id;
-    }, () => null)));
+    const done = await Promise.all(ids.map(id => window.FB.removeVendor(id).then(() => id, () => null)));
     this.cache = this.cache.filter(v => !done.includes(v.id));
     const deleted = done.filter(Boolean).length;
     return { deleted, failed: ids.length - deleted };
@@ -120,6 +118,7 @@ const DataStore = {
   activity: [],
   logActivity(action, vendor = '', note = '', dept = State.adminDept) {
     if (Auth.mode !== 'admin' || !window.FB) return;
+    dept = Auth.onlyDept() || dept;
     const entry = { action };
     if (vendor) entry.vendor = String(vendor).slice(0, 500);
     if (note) entry.note = String(note).slice(0, 500);
@@ -232,25 +231,45 @@ const Auth = {
   // Called by the Firebase auth listener once an admin is signed in.
   // The admin then picks which department (Marcom / Branding) to manage;
   // the choice is remembered for the browser session.
-  enterAdmin() {
+  async enterAdmin() {
     this.mode = 'admin';
     document.body.classList.remove('mode-vendor');
+    let access;
+    try { access = await window.FB.getAccess(); }
+    catch (e) {
+      this.denied = 'Could not check your access. Please check your internet and log in again.';
+      this.logout();
+      return;
+    }
+    if (this.mode !== 'admin' || !window.FB.currentUser()) return; // signed out meanwhile
+    // The owner is not in the list. Anyone else who is not gets refused by the database.
+    State.access = DEPARTMENTS.includes(access) ? access : 'all';
     DataStore.subscribe();
+    if (this.onlyDept()) { this.enterAdminDept(this.onlyDept(), true); return; }
     const saved = sessionStorage.getItem(this.ADMIN_DEPT_KEY);
     if (DEPARTMENTS.includes(saved)) this.enterAdminDept(saved, true);
     else this.showAdminDeptSelect();
   },
   ADMIN_DEPT_KEY: 'vendoriq_admin_dept',
+  // The one department this admin may manage, or '' for both
+  onlyDept: () => DEPARTMENTS.includes(State.access) ? State.access : '',
 
   // Show the department picker on the gate screen (signed in, no dept chosen yet)
   showAdminDeptSelect() {
+    if (this.onlyDept()) return;
     document.body.classList.remove('mode-admin');
     $('#vendorProfileModal').classList.remove('open');
     this.showPanel('authAdminDept');
   },
 
   enterAdminDept(dept, silent) {
-    State.adminDept = DEPARTMENTS.includes(dept) ? dept : DEFAULT_DEPT;
+    State.adminDept = this.onlyDept() || (DEPARTMENTS.includes(dept) ? dept : DEFAULT_DEPT);
+    const email = ((window.FB && window.FB.currentUser()) || {}).email || 'Admin';
+    $('#userAvatar').textContent = email[0].toUpperCase();
+    $('#userName').textContent = email;
+    $('#userName').title = email;
+    $('#userRole').textContent = this.onlyDept() ? `${State.adminDept} admin` : 'Both departments';
+    $('.sidebar-dept').classList.toggle('fixed', !!this.onlyDept());
     sessionStorage.setItem(this.ADMIN_DEPT_KEY, State.adminDept);
     $('#authAdminDept').style.display = 'none';
     $('#sidebarDept').textContent = State.adminDept;
@@ -273,6 +292,7 @@ const Auth = {
     Drafts.save(); // vendor leaving: keep what they have typed
     State.wizard = { step: 0, maxStep: 0, editingId: null, data: {} };
     State.adminDept = null;
+    State.access = null;
     sessionStorage.removeItem(this.ADMIN_DEPT_KEY);
     this.mode = null;
     document.body.classList.remove('mode-admin', 'mode-vendor');
@@ -334,12 +354,75 @@ const PasswordForm = {
     }
   }
 };
+/* ═══════════════════ TEAM ACCESS (owner only) ═══════════════════
+   admins/<login id> = true (both departments), 'Marcom' or 'Branding'.
+   Only the owner can read or change this list; the database rules enforce it. */
+const Team = {
+  UID_RE: /^[A-Za-z0-9]{20,40}$/,
+  LABEL: { all: 'Both departments', Marcom: 'Marcom only', Branding: 'Branding only' },
+  list: [],
+  async render() {
+    const card = $('#teamCard');
+    try {
+      const { admins, names } = await window.FB.getTeam();
+      this.list = Object.keys(admins).map(uid => ({ uid, name: String(names[uid] || 'Unnamed admin'), access: admins[uid] === true ? 'all' : admins[uid] }));
+    } catch (e) { card.style.display = 'none'; return; } // not the owner
+    card.style.display = '';
+    $('#teamList').innerHTML = this.list.length ? this.list.map((m, i) => `
+      <div class="team-row">
+        <div><strong>${esc(m.name)}</strong><div class="text-muted">${this.LABEL[m.access] || 'No access'}</div></div>
+        <button class="btn btn-ghost" onclick="Team.remove(${i})">Remove</button>
+      </div>`).join('') : '<p class="text-muted">Nobody else has access yet. You always have access to both departments.</p>';
+  },
+  add(e) {
+    e.preventDefault();
+    const name = $('#teamName').value.trim(), uid = $('#teamUid').value.trim(), access = $('#teamAccess').value;
+    const err = $('#teamError');
+    err.textContent = !name ? 'Enter their name or email.'
+      : !this.UID_RE.test(uid) ? 'Paste the User UID exactly as shown in Firebase.'
+      : uid === window.FB.currentUser().uid ? 'This is your own login. You already have access to both departments.'
+      : !this.LABEL[access] ? 'Choose what they can manage.' : '';
+    if (err.textContent) return;
+    const had = this.list.find(m => m.uid === uid);
+    showConfirm({
+      icon: '👤',
+      title: had ? `Change access for ${name}?` : `Give ${name} access?`,
+      message: `${this.LABEL[access]}: they can see, change and delete these vendors, including bank details and ID papers.`,
+      confirmText: had ? 'Change Access' : 'Give Access',
+      onConfirm: async () => {
+        try { await window.FB.setAccess(uid, access === 'all' ? true : access, name.slice(0, 200)); }
+        catch (x) { err.textContent = 'Not saved: ' + (x.code || x.message); return; }
+        $('#teamForm').reset();
+        toast(`${name}: ${this.LABEL[access]}`, 'success');
+        this.render();
+      }
+    });
+  },
+  remove(i) {
+    const m = this.list[i];
+    if (!m) return;
+    showConfirm({
+      icon: '👤', title: `Remove access for ${m.name}?`,
+      message: 'They lose access to all vendors straight away. Their login itself stays in Firebase, where you can delete it.',
+      confirmText: 'Remove Access',
+      onConfirm: async () => {
+        try { await window.FB.setAccess(m.uid, null, null); }
+        catch (x) { toast('Not removed: ' + (x.code || x.message), 'error', 6000); return; }
+        toast(`${m.name} no longer has access`, 'info');
+        this.render();
+      }
+    });
+  }
+};
+
 function renderSettings() {
   const user = window.FB && window.FB.currentUser();
   const email = (user && user.email) || '';
   $('#settingsEmail').textContent = email || '—';
   $('#settingsDept').textContent = State.adminDept || '—';
   $('#pwUser').value = email;
+  $('#backupInfo').textContent = `A full backup has every ${Auth.onlyDept() || 'Marcom and Branding'} vendor and all their documents. It contains bank details and ID papers, so keep the file somewhere private.`;
+  Team.render();
   Backup.renderStatus();
 }
 
@@ -411,6 +494,7 @@ const VendorStatus = {
    One company may register once in EACH department. */
 const TaxIndex = {
   FIELDS: { panNumber: 'pan', gstNumber: 'gst' },
+  statusKnown: {}, // single-department admins: status entries seen in this session
   known: {},   // answers already fetched in this visit: path -> owner id or null
   timer: null,
 
@@ -454,7 +538,9 @@ const TaxIndex = {
     if (!DataStore._subscribed || !window.FB) return;
     try {
       const have = {};
-      const [taxIndex, vendorStatus] = await Promise.all([window.FB.getTaxIndex(), window.FB.getAllVendorStatus()]);
+      // A single-department admin may not list every status, so theirs are looked up one by one below
+      const only = Auth.onlyDept();
+      const [taxIndex, vendorStatus] = await Promise.all([window.FB.getTaxIndex(only), only ? {} : window.FB.getAllVendorStatus()]);
       const flatten = (node, path) => Object.keys(node).forEach(k => {
         if (node[k] && typeof node[k] === 'object') flatten(node[k], `${path}/${k}`);
         else have[`${path}/${k}`] = node[k];
@@ -472,10 +558,20 @@ const TaxIndex = {
           });
           Object.assign(want, VendorStatus.entry(v)); // newest registration wins
         });
+      const statuses = Object.keys(want).filter(p => p.startsWith('vendorStatus/'));
+      if (only) {
+        Object.assign(have, this.statusKnown);
+        await Promise.all(statuses.filter(p => !(p in have)).map(async p => {
+          const found = await window.FB.getVendorStatus(p.slice(0, p.lastIndexOf('/')));
+          if (found && found[only]) have[p] = found[only];
+        }));
+        if (!DataStore._subscribed) return;
+      }
       const changes = {};
       Object.keys(want).forEach(p => { if (have[p] !== want[p]) changes[p] = want[p]; });
       Object.keys(have).forEach(p => { if (!want[p]) changes[p] = null; });
       if (Object.keys(changes).length) await window.FB.updateLookups(changes);
+      if (only) this.statusKnown = Object.fromEntries(statuses.map(p => [p, want[p]]));
     } catch (e) { console.warn('Vendor lookups not updated:', e.code || e.message); }
   }
 };
@@ -647,7 +743,7 @@ const AdminEdit = {
 };
 // Closing or reloading the page with unsaved admin changes
 /* ═══════════════════ VENDOR CORRECTIONS ═══════════════════
-   corrections/<token>/<PAN> = { vendorId, dept, note, by, at, expires, data, reply }
+   corrections/<department>/<token>/<PAN> = { vendorId, dept, note, by, at, expires, data, reply }
    An admin allows a correction, which copies the vendor's details behind a
    private link. The vendor opens it with their PAN and sends back a corrected
    copy (reply). The real vendor record changes only when an admin accepts. */
@@ -668,14 +764,15 @@ const Corrections = {
   /* ── Admin side ── */
   load(tree) {
     this.list = [];
-    Object.entries(tree || {}).forEach(([token, byPan]) => Object.entries(byPan || {}).forEach(([pan, c]) => {
-      if (!/^[a-f0-9]{32}$/.test(token) || !Validators.pan(pan) || !c || !VENDOR_ID_RE.test(c.vendorId)) return;
+    DEPARTMENTS.forEach(dept => Object.entries((tree || {})[dept] || {}).forEach(([code, byPan]) => Object.entries(byPan || {}).forEach(([pan, c]) => {
+      const token = `${dept}/${code}`;
+      if (!/^[a-f0-9]{32}$/.test(code) || !Validators.pan(pan) || !c || !VENDOR_ID_RE.test(c.vendorId)) return;
       this.list.push({
         token, pan, vendorId: c.vendorId, note: String(c.note || ''), by: String(c.by || ''), at: Number(c.at) || 0, expires: Number(c.expires) || 0,
         data: normalizeVendor({ ...c.data, id: c.vendorId }),
         reply: c.reply && c.reply.data ? { at: Number(c.reply.at) || 0, data: normalizeVendor({ ...c.reply.data, id: c.vendorId }) } : null
       });
-    }));
+    })));
     this.list.sort((a, b) => b.at - a.at);
     this.tidy();
   },
@@ -689,7 +786,7 @@ const Corrections = {
   replies() {
     return this.list.filter(c => c.reply && DataStore.get(c.vendorId) && deptOf(DataStore.get(c.vendorId)) === State.adminDept);
   },
-  link: c => `${location.origin}${location.pathname}#fix=${c.token}`,
+  link: c => `${location.origin}${location.pathname}#fix=${c.token.startsWith('Branding/') ? 'b' : 'm'}${c.token.split('/')[1]}`,
   until: c => new Date(c.expires).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
 
   allow(id) {
@@ -713,7 +810,7 @@ const Corrections = {
     if (!v || this.busy) return;
     if (!window.FB) { toast('Still connecting to the server. Try again in a moment.', 'error'); return; }
     this.busy = true;
-    const token = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+    const token = `${deptOf(v)}/${[...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('')}`;
     const old = this.list.filter(c => c.vendorId === id).map(c => c.token);
     try {
       await window.FB.createCorrection(`${token}/${TaxIndex.clean(v.panNumber)}`, {
@@ -844,7 +941,10 @@ const Corrections = {
   },
 
   /* ── Vendor side ── */
-  token() { return (/^#fix=([a-f0-9]{32})$/.exec(location.hash) || [])[1] || ''; },
+  token() {
+    const m = /^#fix=([mb])([a-f0-9]{32})$/.exec(location.hash);
+    return m ? `${m[1] === 'b' ? 'Branding' : 'Marcom'}/${m[2]}` : '';
+  },
   forget() { if (location.hash) history.replaceState(null, '', location.pathname + location.search); },
   back() { this.forget(); Auth.showLanding(); },
   async open(e) {
@@ -3555,11 +3655,11 @@ const Backup = {
       const v = normalizeVendor({ ...r, id: VENDOR_ID_RE.test(r.id) ? r.id : uid() });
       if (!v || seen.has(v.id)) return;
       seen.add(v.id);
-      // Older records have no department (they count as Marcom): keep them exactly as they were
-      if (v.department !== undefined && !DEPARTMENTS.includes(v.department)) v.department = DEFAULT_DEPT;
+      v.department = deptOf(v); // older records have none and count as Marcom
+      if (Auth.onlyDept() && v.department !== Auth.onlyDept()) return;
       vendors.push(v);
     });
-    if (!vendors.length) throw new Error('No vendors were found in this file.');
+    if (!vendors.length) throw new Error(`No ${Auth.onlyDept() ? Auth.onlyDept() + ' ' : ''}vendors were found in this file.`);
     const docs = {};
     vendors.forEach(v => {
       const d = (!Array.isArray(data) && data.vendorDocs && data.vendorDocs[v.id]) || {};
@@ -3745,9 +3845,10 @@ function init() {
           // (don't interrupt a vendor who has already opened one of these screens)
           if (!['#authDept', '#authStatus', '#authFixDone'].some(id => $(id) && $(id).style.display === 'block')) Auth.showLanding();
           if (Auth.denied) {
+            const why = typeof Auth.denied === 'string' ? Auth.denied : 'This account does not have admin access.';
             Auth.denied = false;
             Auth.showAdminLogin();
-            $('#authError').textContent = 'This account does not have admin access.';
+            $('#authError').textContent = why;
           }
         }
       }
