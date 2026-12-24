@@ -994,6 +994,21 @@ canvas { width: 100% !important; }
 }
 
 /* ═══════════ WIZARD ═══════════ */
+.draft-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  background: rgba(59,130,246,0.10);
+  border: 1px solid rgba(59,130,246,0.25);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+}
 .wizard-container {
   display: grid;
   grid-template-columns: 240px 1fr;

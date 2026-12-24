@@ -153,6 +153,9 @@ const Auth = {
     $('#authLanding').style.display = 'none';
     $('#authAdmin').style.display = 'none';
     $('#authDept').style.display = 'block';
+    DEPARTMENTS.forEach(dept => {
+      $('#deptCta' + dept).textContent = Drafts.load(dept) ? 'Continue your saved draft' : `Register with ${dept}`;
+    });
   },
   showAdminLogin() {
     $('#authLanding').style.display = 'none';
@@ -186,6 +189,7 @@ const Auth = {
     document.body.classList.add('mode-vendor');
     $('#vbbSub').textContent = `Fangs Technology Pvt Ltd · ${this.dept}`;
     startFreshWizard(this.dept);
+    Drafts.resume(this.dept);
     navigate('onboarding');
   },
 
@@ -231,6 +235,7 @@ const Auth = {
 
   logout() {
     const wasAdmin = this.mode === 'admin';
+    Drafts.save(); // vendor leaving: keep what they have typed
     State.wizard = { step: 0, maxStep: 0, editingId: null, data: {} };
     State.adminDept = null;
     sessionStorage.removeItem(this.ADMIN_DEPT_KEY);
@@ -258,6 +263,95 @@ function friendlyAuthError(err) {
   if (code.includes('network')) return 'Network problem — check your internet connection.';
   return 'Sign-in failed. Please try again.';
 }
+
+/* ═══════════════════ VENDOR DRAFTS ═══════════════════
+   One unfinished registration per department, kept in this browser only.
+   Saved as the vendor types and reopened when they pick the department again.
+   Uploaded files are NOT kept (too large, and they are identity documents). */
+const Drafts = {
+  MAX_AGE: 30 * 86400000,
+  timer: null,
+  key: dept => DataStore.DRAFT_KEY + '_' + dept,
+
+  hasContent(d) {
+    const ignore = ['id', 'status', 'department', 'createdAt', 'updatedAt', 'documents'];
+    return Object.keys(d || {}).some(k => !ignore.includes(k) && (Array.isArray(d[k]) ? d[k].length : d[k]));
+  },
+  // Returns false only when the browser refused to store it
+  save() {
+    clearTimeout(this.timer);
+    const { data, step, maxStep } = State.wizard;
+    if (Auth.mode !== 'vendor' || !data.id || !this.hasContent(data)) return true;
+    const { documents, ...rest } = data;
+    try {
+      localStorage.setItem(this.key(deptOf(data)), JSON.stringify({
+        data: rest, step, maxStep, savedAt: Date.now(), docs: Object.keys(documents || {}).length
+      }));
+      return true;
+    } catch (e) { return false; }
+  },
+  saveSoon() {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.save(), 600);
+  },
+  load(dept) {
+    try {
+      let d = JSON.parse(localStorage.getItem(this.key(dept)));
+      if (!d) {
+        // Drafts saved by the earlier version of this page
+        const old = JSON.parse(localStorage.getItem(DataStore.DRAFT_KEY));
+        if (old && deptOf(old) === dept) d = { data: { ...old, id: uid() }, step: 0, maxStep: 0, savedAt: Date.now(), docs: Object.keys(old.documents || {}).length };
+      }
+      if (!d) return null;
+      const data = normalizeVendor(d.data);
+      if (!data || !this.hasContent(data) || !(Date.now() - d.savedAt < this.MAX_AGE)) { this.clear(dept); return null; }
+      delete data.documents;
+      delete data.createdAt;
+      const last = WIZARD_STEPS.length - 1;
+      const clamp = n => Math.min(last, Math.max(0, parseInt(n) || 0));
+      return {
+        data: { projects: [], ...data, status: 'draft', department: dept },
+        step: clamp(d.step), maxStep: Math.max(clamp(d.step), clamp(d.maxStep)), savedAt: d.savedAt, docs: d.docs || 0
+      };
+    } catch (e) { return null; }
+  },
+  clear(dept) {
+    clearTimeout(this.timer);
+    try {
+      localStorage.removeItem(this.key(dept));
+      const old = JSON.parse(localStorage.getItem(DataStore.DRAFT_KEY));
+      if (old && deptOf(old) === dept) localStorage.removeItem(DataStore.DRAFT_KEY);
+    } catch (e) {}
+  },
+  // Load a saved draft into the wizard, if there is one
+  resume(dept) {
+    const d = this.load(dept);
+    if (!d) return;
+    Object.assign(State.wizard, { data: d.data, step: d.step, maxStep: d.maxStep, restored: { savedAt: d.savedAt, docs: d.docs } });
+  },
+  renderBanner() {
+    const r = Auth.mode === 'vendor' && State.wizard.restored;
+    $('#draftBanner').style.display = r ? 'flex' : 'none';
+    if (r) $('#draftBannerText').textContent = `Continuing your saved draft from ${timeAgo(r.savedAt)}.${r.docs ? ' Please attach your documents again in the Documents step.' : ''}`;
+  },
+  startOver() {
+    showConfirm({
+      icon: '⚠️', title: 'Start over?', message: 'Your saved draft will be deleted and the form will be empty.', confirmText: 'Start over',
+      onConfirm: () => {
+        const dept = deptOf(State.wizard.data);
+        this.clear(dept);
+        startFreshWizard(dept);
+        navigate('onboarding');
+      }
+    });
+  }
+};
+['input', 'change', 'click'].forEach(type => document.addEventListener(type, e => {
+  if (Auth.mode === 'vendor' && e.target.closest && e.target.closest('#wizardContent')) Drafts.saveSoon();
+}));
+// Closing the tab, or switching apps on a phone
+window.addEventListener('pagehide', () => Drafts.save());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') Drafts.save(); });
 
 function startFreshWizard(dept = DEFAULT_DEPT) {
   State.wizard = { step: 0, maxStep: 0, editingId: null, data: { id: uid(), status: 'draft', department: dept, projects: [] }, docFiles: {} };
@@ -1221,6 +1315,7 @@ function initWizard() {
     State.wizard.step = 0;
     State.wizard.maxStep = 0;
   }
+  Drafts.renderBanner();
   $('#wizardTitle').textContent = `Vendor Onboarding — ${deptOf(State.wizard.data)}`;
   renderWizardSteps();
   renderWizardStep();
@@ -1934,11 +2029,18 @@ function persistDraft() {
     DataStore.save({ ...d });
   } else {
     // Vendor registration draft stays on this device only until Submit
-    try { localStorage.setItem(DataStore.DRAFT_KEY, JSON.stringify(d)); } catch (e) {}
+    return Drafts.save();
   }
+  return true;
 }
 
 function saveDraft() {
+  if (Auth.mode === 'vendor') {
+    if (!Drafts.hasContent(State.wizard.data)) toast('Nothing to save yet. Fill in a few details first.', 'info');
+    else if (!persistDraft()) toast('This browser could not save your draft. Please finish and submit without closing this page.', 'error', 7000);
+    else toast(`Draft saved in this browser. To continue later, choose Vendor Registration, then ${deptOf(State.wizard.data)}.${Object.keys(State.wizard.data.documents || {}).length ? ' You will need to attach your documents again.' : ''}`, 'success', 7000);
+    return;
+  }
   saveCurrentStepData();
   persistDraft();
   DataStore.logActivity(`Draft saved for <strong>${esc(State.wizard.data.companyName || 'new vendor')}</strong>`, 'primary');
@@ -1969,7 +2071,7 @@ function submitVendor() {
     .then(() => {
       DataStore.logActivity(`New vendor <strong>${esc(d.companyName)}</strong> submitted for review`, 'green');
       if (isVendor) {
-        localStorage.removeItem(DataStore.DRAFT_KEY);
+        Drafts.clear(deptOf(d));
         const ref = $('#successRef');
         if (ref) ref.textContent = 'Reference ID: ' + refId;
         State.wizard = { step: 0, maxStep: 0, editingId: null, data: {}, docFiles: {} };
@@ -1991,12 +2093,12 @@ function cancelOnboarding() {
   showConfirm({
     icon: '⚠️',
     title: isVendor ? 'Exit registration?' : 'Discard this vendor?',
-    message: 'Unsaved changes to this onboarding will be lost.',
+    message: isVendor ? 'What you have filled in stays saved in this browser, so you can continue later. Attached documents are not saved.' : 'Unsaved changes to this onboarding will be lost.',
     confirmText: isVendor ? 'Exit' : 'Discard',
     onConfirm: () => {
+      if (isVendor) { Auth.logout(); return; }
       State.wizard = { step: 0, editingId: null, data: {} };
-      if (isVendor) Auth.logout();
-      else navigate('dashboard');
+      navigate('dashboard');
     }
   });
 }

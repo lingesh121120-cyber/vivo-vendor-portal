@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261224b" />
+  <link rel="stylesheet" href="style.css?v=20261224c" />
   <!-- Firebase bridge (connects the app to the database + admin login) -->
-  <script type="module" src="firebase-init.js?v=20261224b"></script>
+  <script type="module" src="firebase-init.js?v=20261224c"></script>
 </head>
 <body>
 
@@ -73,7 +73,7 @@
           </div>
           <div class="auth-role-title">Marcom</div>
           <div class="auth-role-desc">Marketing communications vendors: video production, photography, post-production and creative content.</div>
-          <div class="auth-role-cta">Register with Marcom
+          <div class="auth-role-cta"><span id="deptCtaMarcom">Register with Marcom</span>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
           </div>
         </button>
@@ -83,7 +83,7 @@
           </div>
           <div class="auth-role-title">Branding</div>
           <div class="auth-role-desc">Branding vendors: in-store branding, signage, fabrication, printing and brand visibility work.</div>
-          <div class="auth-role-cta">Register with Branding
+          <div class="auth-role-cta"><span id="deptCtaBranding">Register with Branding</span>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
           </div>
         </button>
@@ -469,6 +469,12 @@
       </div>
     </div>
 
+    <!-- Shown when a vendor's saved draft has been reopened -->
+    <div class="draft-banner" id="draftBanner" style="display:none">
+      <span id="draftBannerText"></span>
+      <button class="btn btn-ghost" type="button" onclick="Drafts.startOver()">Start over</button>
+    </div>
+
     <!-- WIZARD CONTAINER -->
     <div class="wizard-container">
       <!-- Step Sidebar -->
@@ -629,6 +635,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-container" id="toastContainer"></div>
 
-<script src="script.js?v=20261224b"></script>
+<script src="script.js?v=20261224c"></script>
 </body>
 </html>
