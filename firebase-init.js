@@ -42,6 +42,12 @@ window.FB = {
 
   // Write the full vendor object at vendors/<id>
   setVendor: (id, obj) => set(ref(db, 'vendors/' + id), obj),
+  // New submission: vendor + documents saved together, so it either all works or none does
+  submitVendor: (id, obj, docs) => {
+    const changes = { ['vendors/' + id]: obj };
+    Object.keys(docs || {}).forEach(k => { changes['vendorDocs/' + id + '/' + k] = docs[k]; });
+    return update(ref(db), changes);
+  },
   removeVendor: (id) => remove(ref(db, 'vendors/' + id)),
 
   // Document files (base64) live separately under vendorDocs/<id>, loaded on demand.
@@ -51,12 +57,12 @@ window.FB = {
   removeVendorDocs: (id) => remove(ref(db, 'vendorDocs/' + id)),
 
   // Live listener: cb receives the full vendor array on every change
-  subscribeVendors: (cb) => {
+  subscribeVendors: (cb, onDenied) => {
     const r = ref(db, 'vendors');
     vendorsUnsub = onValue(r, snap => {
       const val = snap.val() || {};
-      cb(Object.keys(val).map(k => val[k]));
-    }, err => console.error('Vendor read failed:', err));
+      cb(Object.keys(val).map(k => ({ ...val[k], id: k })));
+    }, err => { console.error('Vendor read failed:', err); if (onDenied) onDenied(err); });
   },
   unsubscribeVendors: () => { if (vendorsUnsub) { vendorsUnsub(); vendorsUnsub = null; } }
 };

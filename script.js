@@ -30,13 +30,17 @@ const DataStore = {
     if (this._subscribed || !window.FB) return;
     this._subscribed = true;
     window.FB.subscribeVendors(list => {
-      this.cache = list;
+      this.cache = list.map(normalizeVendor).filter(Boolean);
       updateSidebarBadges();
       // Refresh whichever admin page is showing
       if (State.currentPage === 'dashboard') renderDashboard();
       else if (State.currentPage === 'vendors') renderVendors();
       else if (State.currentPage === 'analytics') renderAnalytics();
       else if (State.currentPage === 'documents') renderDocuments();
+    }, () => {
+      // Signed in, but the database rules say this account is not an admin
+      Auth.denied = true; // message is shown once sign-out completes
+      Auth.logout();
     });
   },
   unsubscribe() {
@@ -123,11 +127,9 @@ const State = {
   charts: {}
 };
 
-/* ═══════════════════ AUTH (client-side gate) ═══════════════════
-   NOTE: This is lightweight gating only. The admin password lives in
-   client JS and is visible to anyone who inspects the source. For real
-   security, move authentication server-side (e.g. Firebase Auth) and
-   have the backend enforce which data each role can read/write.
+/* ═══════════════════ AUTH ═══════════════════
+   Admins sign in with Firebase Auth. Who counts as an admin is decided
+   by database.rules.json (approved user IDs), not by this file.
 ═════════════════════════════════════════════════════════════════ */
 const Auth = {
   MODE_KEY: 'vendoriq_mode',
@@ -337,6 +339,51 @@ function esc(str) {
   return String(str)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+// Safely embed a value as a quoted argument inside an inline onclick="..."
+function jsArg(val) { return esc(JSON.stringify(String(val === undefined || val === null ? '' : val))); }
+// Only allow real web links — blocks javascript: and similar URLs
+function safeUrl(url) {
+  const u = String(url || '').trim();
+  return /^https?:\/\//i.test(u) ? u : '';
+}
+
+/* Vendor records are written by people who are not signed in, so never trust
+   their shape. Forces every field to the type the admin screens expect;
+   returns null if the record cannot be used. */
+const VENDOR_ID_RE = /^v_[a-z0-9]{8,30}$/;
+const TAG_KEYS = ['primaryCamera', 'backupCamera', 'lens', 'lighting', 'audio', 'editingSoftware', 'aiTools', 'motionGraphics', 'colourGrading'];
+const PROJECT_KEYS = ['brand', 'link', 'status', 'startDate', 'endDate', 'description'];
+function normalizeVendor(raw) {
+  if (!raw || typeof raw !== 'object' || !VENDOR_ID_RE.test(raw.id)) return null;
+  const list = x => (x && typeof x === 'object') ? Object.values(x) : [];
+  const v = {};
+  Object.keys(raw).forEach(k => {
+    const x = raw[k];
+    if (TAG_KEYS.includes(k)) v[k] = list(x).filter(t => typeof t === 'string');
+    else if (k === 'projects') {
+      v.projects = list(x).filter(p => p && typeof p === 'object').map(p => {
+        const out = {};
+        PROJECT_KEYS.forEach(f => { out[f] = ['string', 'number'].includes(typeof p[f]) ? String(p[f]) : ''; });
+        return out;
+      });
+    } else if (k === 'documents') {
+      v.documents = {};
+      DOC_CHECKLIST.forEach(({ id }) => {
+        const f = x && x[id];
+        if (!f || typeof f !== 'object') return;
+        v.documents[id] = {
+          name: String(f.name || 'file').slice(0, 255),
+          size: /^[\d.]{1,10} MB$/.test(f.size) ? f.size : '—',
+          uploadedAt: Number(f.uploadedAt) || 0
+        };
+      });
+    } else if (k === 'createdAt' || k === 'updatedAt') v[k] = Number(x) || 0;
+    else if (k === 'declAgree') v[k] = x === true;
+    else if (['string', 'number', 'boolean'].includes(typeof x)) v[k] = String(x);
+  });
+  if (!Object.prototype.hasOwnProperty.call(STATUS_LABELS, v.status)) v.status = 'submitted';
+  return v;
 }
 function initials(name) {
   if (!name) return '?';
@@ -1359,7 +1406,7 @@ function textField(key, label, d, req, type = 'text', placeholder = '') {
   const required = !OPTIONAL_KEYS.has(key);
   return `<div class="form-group ${['natureOfServices', 'officeAddress'].includes(key) ? 'full' : ''}">
     <label>${label}${required ? '<span class="req">*</span>' : ' <span class="opt-tag">(optional)</span>'}</label>
-    <input class="form-input" type="${type}" data-key="${key}" value="${val}" placeholder="${esc(placeholder)}"
+    <input class="form-input" type="${type}" maxlength="500" data-key="${key}" value="${val}" placeholder="${esc(placeholder)}"
       oninput="updateField('${key}', this.value, this)" ${required ? 'data-required="1"' : ''} />
     <span class="field-error" data-error="${key}"></span>
   </div>`;
@@ -1369,7 +1416,7 @@ function textareaField(key, label, d, req, placeholder = '') {
   const required = !OPTIONAL_KEYS.has(key);
   return `<div class="form-group full">
     <label>${label}${required ? '<span class="req">*</span>' : ' <span class="opt-tag">(optional)</span>'}</label>
-    <textarea class="form-textarea" data-key="${key}" placeholder="${esc(placeholder)}"
+    <textarea class="form-textarea" maxlength="5000" data-key="${key}" placeholder="${esc(placeholder)}"
       oninput="updateField('${key}', this.value, this)" ${required ? 'data-required="1"' : ''}>${val}</textarea>
     <span class="field-error" data-error="${key}"></span>
   </div>`;
@@ -1401,20 +1448,20 @@ function tagField(key, label, d) {
     <label>${label}<span class="req">*</span></label>
     <div class="tag-input-container" data-tagkey="${key}">
       ${tags.map(t => tagPill(key, t)).join('')}
-      <input class="tag-input" placeholder="Type & press Enter…" data-taginput="${key}" />
+      <input class="tag-input" maxlength="200" placeholder="Type & press Enter…" data-taginput="${key}" />
     </div>
     ${presets.length ? `<div class="tag-preset-list">${presets.map(p => `<button type="button" class="tag-preset" onclick="addTag('${key}','${esc(p)}')">+ ${esc(p)}</button>`).join('')}</div>` : ''}
     <span class="extra-error" data-error="${key}"></span>
   </div>`;
 }
 function tagPill(key, val) {
-  return `<span class="tag">${esc(val)}<span class="tag-remove" onclick="removeTag('${key}','${esc(val).replace(/'/g, "\\'")}')">&times;</span></span>`;
+  return `<span class="tag">${esc(val)}<span class="tag-remove" onclick="removeTag('${key}',${jsArg(val)})">&times;</span></span>`;
 }
 function priceCard(key, label, suffix) {
   const val = State.wizard.data[key] || '';
   return `<div class="pricing-card">
     <div class="pricing-card-label">${label} *</div>
-    <input type="text" data-key="${key}" data-required="1" value="${esc(val)}" placeholder="₹0" oninput="updateField('${key}', this.value, this)" />
+    <input type="text" maxlength="500" data-key="${key}" data-required="1" value="${esc(val)}" placeholder="₹0" oninput="updateField('${key}', this.value, this)" />
     <div class="pricing-card-suffix">${suffix}</div>
   </div>`;
 }
@@ -1428,7 +1475,7 @@ function docItem(doc, d) {
     </div>
     <div>
       <div class="doc-item-name">${doc.name}</div>
-      <div class="doc-item-status" data-doc-status="${doc.id}">${uploaded ? esc(uploaded.name) + ' · ' + uploaded.size : 'Not uploaded'}</div>
+      <div class="doc-item-status" data-doc-status="${doc.id}">${uploaded ? esc(uploaded.name) + ' · ' + esc(uploaded.size) : 'Not uploaded'}</div>
     </div>
     <div class="doc-item-actions">
       ${doc.required ? '<span class="doc-recommended">Recommended</span>' : '<span class="doc-optional">Optional</span>'}
@@ -1531,6 +1578,7 @@ function attachTagInputs() {
 }
 function addTag(key, val) {
   const tags = State.wizard.data[key] || [];
+  if (tags.length >= 50) { toast('Up to 50 entries are allowed here', 'warning'); return; }
   if (!tags.includes(val)) { tags.push(val); State.wizard.data[key] = tags; refreshTagContainer(key); }
 }
 function removeTag(key, val) {
@@ -1553,6 +1601,11 @@ function refreshTagContainer(key) {
 }
 
 /* ── Doc Upload Handling ── */
+const DOC_MIME = {
+  pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', zip: 'application/zip',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+};
+const MAX_TOTAL_DOCS = 14 * 1024 * 1024; // all files of one submission together, as stored
 function attachDocUploads() {
   const MAX_BYTES = 1024 * 1024; // 1 MB per file — protects the free database storage
   $$('[data-docupload]').forEach(input => {
@@ -1565,6 +1618,12 @@ function attachDocUploads() {
         input.value = '';
         return;
       }
+      const mime = DOC_MIME[file.name.split('.').pop().toLowerCase()];
+      if (!mime || !file.size) {
+        toast(mime ? `"${file.name}" is empty` : 'Please upload a PDF, DOC, DOCX, JPG, PNG or ZIP file', 'error', 5000);
+        input.value = '';
+        return;
+      }
       const sizeStr = (file.size / 1024 / 1024).toFixed(2) + ' MB';
       const reader = new FileReader();
       reader.onload = () => {
@@ -1572,8 +1631,15 @@ function attachDocUploads() {
         if (!State.wizard.docFiles) State.wizard.docFiles = {};
         // Metadata goes on the vendor record; the actual file (base64) is kept
         // separately and written to vendorDocs/<id> on submit.
-        State.wizard.data.documents[docId] = { name: file.name, size: sizeStr, uploadedAt: Date.now() };
-        State.wizard.docFiles[docId] = reader.result;
+        const stored = `data:${mime};base64,` + String(reader.result).split(',')[1];
+        const others = Object.entries(State.wizard.docFiles).reduce((n, [k, f]) => n + (k === docId ? 0 : f.length), 0);
+        if (others + stored.length > MAX_TOTAL_DOCS) {
+          toast('Your documents are too large in total. Please compress some of them and try again.', 'error', 6000);
+          input.value = '';
+          return;
+        }
+        State.wizard.data.documents[docId] = { name: file.name.slice(-255), size: sizeStr, uploadedAt: Date.now() };
+        State.wizard.docFiles[docId] = stored;
         const item = $(`.doc-item[data-doc="${docId}"]`);
         item.classList.add('uploaded');
         item.classList.remove('error');
@@ -1613,8 +1679,11 @@ async function viewVendorDoc(vendorId, docKey, filename) {
     if (!docs) { docs = await window.FB.getVendorDocs(vendorId); _docCache[vendorId] = docs; }
     const dataUrl = docs && docs[docKey];
     if (!dataUrl) { toast("This file wasn't stored (older submission). Ask the vendor to re-upload.", 'warning', 5000); return; }
-    const url = URL.createObjectURL(dataURLtoBlob(dataUrl));
-    const w = window.open(url, '_blank');
+    let blob = dataURLtoBlob(dataUrl);
+    const viewable = ['application/pdf', 'image/jpeg', 'image/png'].includes(blob.type);
+    if (!viewable) blob = new Blob([blob], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const w = viewable ? window.open(url, '_blank') : null;
     if (!w) { const a = document.createElement('a'); a.href = url; a.download = filename || 'document'; a.click(); }
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch (e) {
@@ -1784,8 +1853,7 @@ function submitVendor() {
 
   // Write to Firebase (vendor = unauthenticated create; admin = authenticated write)
   const filesToSave = State.wizard.docFiles || {};
-  window.FB.setVendor(d.id, d)
-    .then(() => Object.keys(filesToSave).length ? window.FB.setVendorDocs(d.id, filesToSave) : null)
+  window.FB.submitVendor(d.id, d, filesToSave)
     .then(() => {
       DataStore.logActivity(`New vendor <strong>${esc(d.companyName)}</strong> submitted for review`, 'green');
       if (isVendor) {
@@ -1833,6 +1901,7 @@ function editVendor(id) {
 
 function addProject() {
   if (!State.wizard.data.projects) State.wizard.data.projects = [];
+  if (State.wizard.data.projects.length >= 50) { toast('Up to 50 projects are allowed', 'warning'); return; }
   State.wizard.data.projects.push({ brand: '', link: '', status: 'Already Worked', startDate: '', endDate: '', description: '' });
   renderProjects();
 }
@@ -1858,8 +1927,8 @@ function renderProjects() {
         <button class="btn-remove-project" onclick="removeProject(${i})" type="button">✕ Remove</button>
       </div>
       <div class="form-grid form-grid-2">
-        <div class="form-group"><label>Brand Name</label><input class="form-input" value="${esc(p.brand)}" oninput="updateProject(${i},'brand',this.value)" /></div>
-        <div class="form-group"><label>Project Link</label><input class="form-input" value="${esc(p.link)}" oninput="updateProject(${i},'link',this.value)" placeholder="https://" /></div>
+        <div class="form-group"><label>Brand Name</label><input class="form-input" maxlength="500" value="${esc(p.brand)}" oninput="updateProject(${i},'brand',this.value)" /></div>
+        <div class="form-group"><label>Project Link</label><input class="form-input" maxlength="500" value="${esc(p.link)}" oninput="updateProject(${i},'link',this.value)" placeholder="https://" /></div>
       </div>
       <div class="form-grid form-grid-3" style="margin-top:12px">
         <div class="form-group"><label>Status</label>
@@ -1871,7 +1940,7 @@ function renderProjects() {
         <div class="form-group"><label>Start Date</label><input class="form-input" type="date" value="${esc(p.startDate)}" oninput="updateProject(${i},'startDate',this.value)" /></div>
         <div class="form-group"><label>End Date</label><input class="form-input" type="date" value="${esc(p.endDate)}" oninput="updateProject(${i},'endDate',this.value)" /></div>
       </div>
-      <div class="form-group full" style="margin-top:12px"><label>Description</label><textarea class="form-textarea" oninput="updateProject(${i},'description',this.value)" placeholder="Brief description of the work">${esc(p.description)}</textarea></div>
+      <div class="form-group full" style="margin-top:12px"><label>Description</label><textarea class="form-textarea" maxlength="5000" oninput="updateProject(${i},'description',this.value)" placeholder="Brief description of the work">${esc(p.description)}</textarea></div>
     </div>`).join('');
 }
 
@@ -2027,13 +2096,12 @@ function profileDocuments(v) {
   return `<div class="doc-checklist">
     ${DOC_CHECKLIST.map(doc => {
       const up = docs[doc.id];
-      const fname = up ? esc(up.name).replace(/'/g, "\\'") : '';
       return `<div class="doc-item ${up ? 'uploaded' : ''}">
         <div class="doc-item-icon ${doc.type === 'img' ? 'img' : 'pdf'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
-        <div><div class="doc-item-name">${doc.name}</div><div class="doc-item-status">${up ? esc(up.name) + ' · ' + up.size : 'Not submitted'}</div></div>
+        <div><div class="doc-item-name">${doc.name}</div><div class="doc-item-status">${up ? esc(up.name) + ' · ' + esc(up.size) : 'Not submitted'}</div></div>
         <div class="doc-item-actions">
           ${doc.required ? '<span class="doc-recommended">Recommended</span>' : '<span class="doc-optional">Optional</span>'}
-          ${up ? `<button class="doc-upload-btn" onclick="viewVendorDoc('${v.id}','${doc.id}','${fname}')">View / Download</button><span class="doc-success-check">✓</span>` : ''}
+          ${up ? `<button class="doc-upload-btn" onclick="viewVendorDoc('${v.id}','${doc.id}',${jsArg(up.name)})">View / Download</button><span class="doc-success-check">✓</span>` : ''}
         </div>
       </div>`;
     }).join('')}
@@ -2048,7 +2116,7 @@ function profileProjects(v) {
         <span class="project-row-num">${esc(p.brand || 'Project ' + (i + 1))}</span>
         <span class="badge ${p.status === 'Presently Working' ? 'badge-submitted' : 'badge-approved'}">${esc(p.status)}</span>
       </div>
-      ${p.link ? `<a href="${esc(p.link)}" target="_blank" rel="noopener" class="text-primary" style="font-size:13px">${esc(p.link)}</a>` : ''}
+      ${p.link ? (safeUrl(p.link) ? `<a href="${esc(safeUrl(p.link))}" target="_blank" rel="noopener noreferrer" class="text-primary" style="font-size:13px">${esc(p.link)}</a>` : `<span style="font-size:13px">${esc(p.link)}</span>`) : ''}
       ${p.description ? `<p style="font-size:13px;color:var(--text2);margin-top:8px">${esc(p.description)}</p>` : ''}
       ${(p.startDate || p.endDate) ? `<div class="info-label" style="margin-top:8px">${esc(p.startDate)} → ${esc(p.endDate || 'Present')}</div>` : ''}
     </div>`).join('');
@@ -2202,9 +2270,9 @@ function renderDocuments() {
       <div class="doc-grid">
         ${Object.entries(docs).map(([docId, file]) => {
           const meta = DOC_CHECKLIST.find(d => d.id === docId);
-          return `<div class="doc-card" onclick="toast('In production, this opens ${esc(file.name)}','info')">
+          return `<div class="doc-card" onclick="viewVendorDoc('${v.id}','${esc(docId)}',${jsArg(file.name)})">
             <div class="doc-card-icon">${meta && meta.type === 'img' ? '🖼️' : '📄'}</div>
-            <div class="doc-card-name">${meta ? meta.name : docId}</div>
+            <div class="doc-card-name">${meta ? meta.name : esc(docId)}</div>
             <div class="doc-card-meta">${esc(file.size)}</div>
           </div>`;
         }).join('')}
@@ -2304,7 +2372,12 @@ function exportVendorList() {
     ['Last Updated', v => v.updatedAt ? fmtDate(v.updatedAt) : '']
   ];
 
-  const cell = val => `"${(val === undefined || val === null ? '' : String(val)).replace(/"/g, '""')}"`;
+  // A leading apostrophe stops Excel running vendor text as a formula (+91… numbers are left alone)
+  const cell = val => {
+    let s = (val === undefined || val === null) ? '' : String(val);
+    if (/^\s*[=@]/.test(s) || /^\s*[+-](?![\d\s-]*$)/.test(s)) s = "'" + s;
+    return `"${s.replace(/"/g, '""')}"`;
+  };
   const header = cols.map(c => cell(c[0])).join(',');
   const rows = vendors.map(v => cols.map(c => cell(c[1](v))).join(','));
   // BOM + CRLF so Excel opens UTF-8 (₹, names) and rows correctly
@@ -2413,9 +2486,9 @@ function importVendors() {
         const data = JSON.parse(ev.target.result);
         const list = Array.isArray(data) ? data : (data.vendors || []);
         let count = 0;
-        list.forEach(v => {
-          if (v.companyName) {
-            if (!v.id) v.id = uid();
+        list.forEach(raw => {
+          if (raw && raw.companyName) {
+            const v = normalizeVendor({ ...raw, id: VENDOR_ID_RE.test(raw.id) ? raw.id : uid() });
             if (!DEPARTMENTS.includes(v.department)) v.department = State.adminDept || DEFAULT_DEPT;
             DataStore.save(v); count++;
           }
@@ -2552,6 +2625,11 @@ function init() {
           document.body.classList.remove('mode-admin');
           if (Auth.mode === 'admin') { Auth.mode = null; State.adminDept = null; DataStore.unsubscribe(); }
           Auth.showLanding();
+          if (Auth.denied) {
+            Auth.denied = false;
+            Auth.showAdminLogin();
+            $('#authError').textContent = 'This account does not have admin access.';
+          }
         }
       }
     });
@@ -2561,9 +2639,9 @@ function init() {
 
   // Fallback: if Firebase is slow/unreachable, still show the landing gate
   setTimeout(() => {
-    // (skip if a signed-in admin is on the department picker)
+    // (skip if someone has already moved on to a login or department screen)
     if (!document.body.classList.contains('mode-admin') && !document.body.classList.contains('mode-vendor') &&
-        $('#authAdminDept').style.display !== 'block') {
+        !['#authAdminDept', '#authAdmin', '#authDept'].some(id => $(id).style.display === 'block')) {
       Auth.showLanding();
     }
   }, 1500);
