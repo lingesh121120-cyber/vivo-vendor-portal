@@ -780,6 +780,13 @@ function normalizeVendor(raw) {
           uploadedAt: Number(f.uploadedAt) || 0
         };
       });
+    } else if (k === 'statusLog') {
+      v.statusLog = {};
+      Object.entries(x && typeof x === 'object' ? x : {}).forEach(([key, e]) => {
+        if (!/^l_[a-z0-9]{8,30}$/.test(key) || !e || !Object.prototype.hasOwnProperty.call(STATUS_LABELS, e.status)) return;
+        v.statusLog[key] = { status: e.status, by: String(e.by || 'Admin').slice(0, 200), at: Number(e.at) || 0 };
+        if (typeof e.reason === 'string' && e.reason) v.statusLog[key].reason = e.reason.slice(0, 500);
+      });
     } else if (k === 'createdAt' || k === 'updatedAt') v[k] = Number(x) || 0;
     else if (k === 'declAgree') v[k] = x === true;
     else if (['string', 'number', 'boolean'].includes(typeof x)) v[k] = String(x);
@@ -2492,7 +2499,11 @@ function infoItem(label, val) {
   return `<div class="info-item"><div class="info-label">${label}</div><div class="info-val">${val ? esc(val) : '—'}</div></div>`;
 }
 function profileOverview(v) {
-  return `<div class="info-grid">
+  const reason = statusReason(v);
+  const history = statusHistory(v);
+  const needsReason = REASON_STATUSES.includes(v.status);
+  return `${needsReason ? `<div class="status-reason"><strong>${STATUS_LABELS[v.status]}:</strong> ${reason ? esc(reason) : 'No reason was recorded.'}</div>` : ''}
+  <div class="info-grid">
     ${infoItem('Primary Contact', (v.contactPerson || '—') + (v.designation ? ' · ' + v.designation : '') + (v.mobile ? ' · ' + v.mobile : ''))}
     ${infoItem('Secondary Contact', v.contactPerson2 ? (v.contactPerson2 + (v.designation2 ? ' · ' + v.designation2 : '') + (v.mobile2 ? ' · ' + v.mobile2 : '')) : '—')}
     ${infoItem('Third Contact', v.contactPerson3 ? (v.contactPerson3 + (v.designation3 ? ' · ' + v.designation3 : '') + (v.mobile3 ? ' · ' + v.mobile3 : '')) : '—')}
@@ -2513,7 +2524,14 @@ function profileOverview(v) {
     ${infoItem('Major Clients', v.majorClients)}
     ${infoItem('Instagram', v.instagram)}
     ${infoItem('YouTube', v.youtube)}
-  </div>`;
+  </div>
+  ${history.length ? `<div class="status-history">
+    <div class="info-label">Status History</div>
+    ${history.map(h => `<div class="status-history-row">
+      <span class="badge ${STATUS_BADGE[h.status]}">${STATUS_LABELS[h.status]}</span>
+      <div><div>${esc(new Date(h.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }))} · ${esc(h.by)}</div>${h.reason ? `<div class="text-muted">${esc(h.reason)}</div>` : ''}</div>
+    </div>`).join('')}
+  </div>` : ''}`;
 }
 function profileTechnical(v) {
   const tagList = arr => (arr && arr.length) ? arr.map(t => `<span class="tag">${esc(t)}</span>`).join(' ') : '<span class="text-muted">—</span>';
@@ -2631,16 +2649,58 @@ function profileScore(v, score) {
 }
 
 /* ═══════════════════ ADMIN ACTIONS ═══════════════════ */
+// Statuses that need a written reason
+const REASON_STATUSES = ['rejected', 'blacklisted'];
+// Status changes, newest first
+const statusHistory = v => Object.values(v.statusLog || {}).sort((a, b) => b.at - a.at);
+// Why the vendor has its current status ('' if it was changed without a reason)
+function statusReason(v) {
+  const last = statusHistory(v)[0];
+  return last && last.status === v.status ? last.reason || '' : '';
+}
+
 function setVendorStatus(id, status) {
   const v = DataStore.get(id);
   if (!v) return;
-  v.status = status;
-  DataStore.save(v);
+  if (!REASON_STATUSES.includes(status)) { applyVendorStatus(id, status, ''); return; }
+  const reject = status === 'rejected';
+  showConfirm({
+    icon: reject ? '✕' : '⛔',
+    title: `${reject ? 'Reject' : 'Blacklist'} ${v.companyName}?`,
+    message: 'Only admins can see this reason. The vendor will only see "Not approved".',
+    reason: true,
+    confirmText: reject ? 'Reject Vendor' : 'Blacklist Vendor',
+    onConfirm: (checked, reason) => applyVendorStatus(id, status, reason)
+  });
+}
+
+async function applyVendorStatus(id, status, reason) {
+  const v = DataStore.get(id);
+  if (!v) { toast('This vendor no longer exists', 'error'); return; }
+  if (!window.FB) { toast('Still connecting to the server. Try again in a moment.', 'error'); return; }
+  const user = window.FB.currentUser();
+  const at = Date.now();
+  const entry = { status, by: (user && user.email) || 'Admin', at };
+  if (reason) entry.reason = reason;
+  const key = 'l_' + uid().slice(2);
+  try {
+    // Status and its history entry are saved together
+    await window.FB.updateVendor(id, { status, updatedAt: at, ['statusLog/' + key]: entry }, {});
+  } catch (e) {
+    toast('Status was not changed: ' + (e.code || e.message), 'error', 6000);
+    return;
+  }
+  const now = DataStore.get(id);
+  if (!now) return;
+  now.status = status;
+  now.updatedAt = at;
+  now.statusLog = { ...now.statusLog, [key]: entry };
   TaxIndex.sync(); // vendors see the new status straight away
   const verb = { approved: 'approved', rejected: 'rejected', pending: 'marked under review', blacklisted: 'blacklisted', archived: 'archived' }[status];
-  DataStore.logActivity(`<strong>${esc(v.companyName)}</strong> ${verb}`, status === 'approved' ? 'green' : status === 'rejected' ? 'danger' : 'primary');
-  toast(`${v.companyName} ${verb}`, status === 'rejected' || status === 'blacklisted' ? 'warning' : 'success');
-  openVendorProfile(id); // refresh
+  DataStore.logActivity(`<strong>${esc(now.companyName)}</strong> ${verb}`, status === 'approved' ? 'green' : status === 'rejected' ? 'danger' : 'primary');
+  toast(`${now.companyName} ${verb}`, REASON_STATUSES.includes(status) ? 'warning' : 'success');
+  updateSidebarBadges();
+  if ($('#vendorProfileModal').classList.contains('open')) openVendorProfile(id); // refresh
   if (State.currentPage === 'vendors') renderVendors();
   if (State.currentPage === 'dashboard') renderDashboard();
 }
@@ -2652,6 +2712,7 @@ function duplicateVendor(id) {
   copy.companyName = (v.companyName || 'Vendor') + ' (Copy)';
   copy.status = 'draft';
   delete copy.createdAt;
+  delete copy.statusLog; // the history belongs to the original
   DataStore.save(copy);
   DataStore.logActivity(`Duplicated <strong>${esc(v.companyName)}</strong>`, 'primary');
   toast('Vendor duplicated', 'success');
@@ -2681,14 +2742,22 @@ function printVendor(id) {
 
 /* ═══════════════════ CONFIRM DIALOG ═══════════════════ */
 let confirmCallback = null;
-// typeText: word the admin must type first. checkbox: optional choice, passed to onConfirm.
-function showConfirm({ icon = '⚠️', title, message, confirmText = 'Confirm', onConfirm, typeText = '', checkbox = '' }) {
+// typeText: word the admin must type first. checkbox: optional choice. reason: ask for a
+// written reason. onConfirm receives (checkbox ticked, reason text).
+function showConfirm({ icon = '⚠️', title, message, confirmText = 'Confirm', onConfirm, typeText = '', checkbox = '', reason = false }) {
   $('#confirmTypeWrap').style.display = typeText ? 'flex' : 'none';
   $('#confirmTypeWord').textContent = typeText;
   const input = $('#confirmTypeInput');
   input.value = '';
-  const check = () => { $('#confirmBtn').disabled = !!typeText && input.value.trim().toLowerCase() !== typeText.toLowerCase(); };
+  const why = $('#confirmReason');
+  $('#confirmReasonWrap').style.display = reason ? 'flex' : 'none';
+  why.value = '';
+  const check = () => {
+    $('#confirmBtn').disabled = (!!typeText && input.value.trim().toLowerCase() !== typeText.toLowerCase()) ||
+      (reason && why.value.trim().length < 3);
+  };
   input.oninput = check;
+  why.oninput = check;
   check();
   $('#confirmCheckWrap').style.display = checkbox ? 'flex' : 'none';
   $('#confirmCheckText').textContent = checkbox;
@@ -2699,6 +2768,7 @@ function showConfirm({ icon = '⚠️', title, message, confirmText = 'Confirm',
   $('#confirmBtn').textContent = confirmText;
   confirmCallback = onConfirm;
   $('#confirmModal').classList.add('open');
+  if (reason) setTimeout(() => why.focus(), 100);
 }
 function closeConfirm(e) {
   if (e && e.target !== e.currentTarget) return;
@@ -2710,7 +2780,7 @@ function executeConfirm() {
   const run = confirmCallback;
   confirmCallback = null;
   $('#confirmModal').classList.remove('open');
-  if (run) run($('#confirmCheck').checked);
+  if (run) run($('#confirmCheck').checked, $('#confirmReason').value.trim());
 }
 function confirmDeleteVendor(id) {
   const v = DataStore.get(id);
@@ -2864,6 +2934,7 @@ function exportVendorList() {
     ['Authorized Signatory', v => v.authorizedSignatory],
     ['Declaration Date', v => v.declarationDate],
     ['Status', v => STATUS_LABELS[v.status] || v.status],
+    ['Status Reason', v => statusReason(v)],
     ['Admin Score', v => { const s = computeScore(v); return s.total ? `${s.total}/100 (${s.grade})` : ''; }],
     ['Registered On', v => v.createdAt ? fmtDate(v.createdAt) : ''],
     ['Last Updated', v => v.updatedAt ? fmtDate(v.updatedAt) : '']

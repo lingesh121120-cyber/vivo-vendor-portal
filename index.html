@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261224h" />
+  <link rel="stylesheet" href="style.css?v=20261224i" />
   <!-- Firebase bridge (connects the app to the database + admin login) -->
-  <script type="module" src="firebase-init.js?v=20261224h"></script>
+  <script type="module" src="firebase-init.js?v=20261224i"></script>
 </head>
 <body>
 
@@ -659,6 +659,10 @@
     <div class="confirm-icon" id="confirmIcon"></div>
     <h3 id="confirmTitle">Are you sure?</h3>
     <p id="confirmMessage">This action cannot be undone.</p>
+    <div class="form-group confirm-type" id="confirmReasonWrap" style="display:none">
+      <label for="confirmReason">Reason (required)</label>
+      <textarea class="form-textarea" id="confirmReason" maxlength="500" placeholder="e.g. Documents don't match, prices too high"></textarea>
+    </div>
     <label class="confirm-check" id="confirmCheckWrap" style="display:none"><input type="checkbox" id="confirmCheck" /> <span id="confirmCheckText"></span></label>
     <div class="form-group confirm-type" id="confirmTypeWrap" style="display:none">
       <label for="confirmTypeInput">Type <strong id="confirmTypeWord"></strong> to continue</label>
@@ -674,6 +678,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-container" id="toastContainer"></div>
 
-<script src="script.js?v=20261224h"></script>
+<script src="script.js?v=20261224i"></script>
 </body>
 </html>

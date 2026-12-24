@@ -1582,6 +1582,10 @@ label .req { color: var(--danger); margin-left: 2px; }
 .confirm-check { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 22px; text-align: left; font-size: 13.5px; color: var(--text); cursor: pointer; }
 .confirm-check input { margin-top: 3px; }
 .confirm-type { margin-bottom: 22px; text-align: left; }
+.status-reason { margin-bottom: 16px; padding: 12px 16px; border-radius: var(--radius-sm); background: rgba(239,68,68,0.10); border: 1px solid rgba(239,68,68,0.25); color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
+.status-history { margin-top: 20px; }
+.status-history-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(100,116,139,0.18); font-size: 13.5px; color: var(--text); overflow-wrap: anywhere; }
+.status-history-row .badge { flex-shrink: 0; }
 #confirmBtn:disabled { opacity: 0.5; cursor: not-allowed; }
 .confirm-actions { display: flex; gap: 10px; justify-content: center; }
 
