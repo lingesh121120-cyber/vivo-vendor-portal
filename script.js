@@ -154,7 +154,8 @@ const Auth = {
     $('#authAdmin').style.display = 'none';
     $('#authDept').style.display = 'block';
     DEPARTMENTS.forEach(dept => {
-      $('#deptCta' + dept).textContent = Drafts.load(dept) ? 'Continue your saved draft' : `Register with ${dept}`;
+      const cta = $('#deptCta' + dept);
+      if (cta) cta.textContent = Drafts.load(dept) ? 'Continue your saved draft' : `Register with ${dept}`;
     });
   },
   showAdminLogin() {
@@ -330,6 +331,8 @@ const Drafts = {
     Object.assign(State.wizard, { data: d.data, step: d.step, maxStep: d.maxStep, restored: { savedAt: d.savedAt, docs: d.docs } });
   },
   renderBanner() {
+    // Missing when a browser still has an older copy of index.html
+    if (!$('#draftBanner')) return;
     const r = Auth.mode === 'vendor' && State.wizard.restored;
     $('#draftBanner').style.display = r ? 'flex' : 'none';
     if (r) $('#draftBannerText').textContent = `Continuing your saved draft from ${timeAgo(r.savedAt)}.${r.docs ? ' Please attach your documents again in the Documents step.' : ''}`;
