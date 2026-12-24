@@ -24,6 +24,7 @@ const DataStore = {
   ACTIVITY_KEY: 'vendoriq_activity',
   cache: [],
   _subscribed: false,
+  _loaded: false, // true once the first vendor list has arrived
 
   // Start/stop the live admin feed
   subscribe() {
@@ -31,6 +32,8 @@ const DataStore = {
     this._subscribed = true;
     window.FB.subscribeVendors(list => {
       this.cache = list.map(normalizeVendor).filter(Boolean);
+      this._loaded = true;
+      Backup.renderStatus();
       TaxIndex.syncSoon();
       updateSidebarBadges();
       // Refresh whichever admin page is showing
@@ -46,6 +49,7 @@ const DataStore = {
   },
   unsubscribe() {
     this._subscribed = false;
+    this._loaded = false;
     clearTimeout(TaxIndex.timer);
     this.cache = [];
     if (window.FB) window.FB.unsubscribeVendors();
@@ -79,8 +83,9 @@ const DataStore = {
     }
   },
   // Admin "Clear all" — removes every vendor (and documents) in the CURRENT department only
-  clearAll() {
-    const ids = this.getAll().map(v => v.id);
+  // Only ids already in a backup are passed in, so a brand-new registration is never lost
+  clearAll(backedUp) {
+    const ids = this.getAll().map(v => v.id).filter(id => backedUp.includes(id));
     this.cache = this.cache.filter(v => !ids.includes(v.id));
     if (window.FB) ids.forEach(id => {
       window.FB.removeVendor(id).catch(() => {});
@@ -711,6 +716,7 @@ function navigate(page) {
   if (page === 'analytics') renderAnalytics();
   if (page === 'documents') renderDocuments();
   if (page === 'onboarding') initWizard();
+  if (page === 'dashboard' || page === 'settings') Backup.renderStatus();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -2530,7 +2536,18 @@ function printVendor(id) {
 
 /* ═══════════════════ CONFIRM DIALOG ═══════════════════ */
 let confirmCallback = null;
-function showConfirm({ icon = '⚠️', title, message, confirmText = 'Confirm', onConfirm }) {
+// typeText: word the admin must type first. checkbox: optional choice, passed to onConfirm.
+function showConfirm({ icon = '⚠️', title, message, confirmText = 'Confirm', onConfirm, typeText = '', checkbox = '' }) {
+  $('#confirmTypeWrap').style.display = typeText ? 'flex' : 'none';
+  $('#confirmTypeWord').textContent = typeText;
+  const input = $('#confirmTypeInput');
+  input.value = '';
+  const check = () => { $('#confirmBtn').disabled = !!typeText && input.value.trim().toLowerCase() !== typeText.toLowerCase(); };
+  input.oninput = check;
+  check();
+  $('#confirmCheckWrap').style.display = checkbox ? 'flex' : 'none';
+  $('#confirmCheckText').textContent = checkbox;
+  $('#confirmCheck').checked = false;
   $('#confirmIcon').textContent = icon;
   $('#confirmTitle').textContent = title;
   $('#confirmMessage').textContent = message;
@@ -2544,9 +2561,11 @@ function closeConfirm(e) {
   confirmCallback = null;
 }
 function executeConfirm() {
-  if (confirmCallback) confirmCallback();
-  $('#confirmModal').classList.remove('open');
+  if ($('#confirmBtn').disabled) return;
+  const run = confirmCallback;
   confirmCallback = null;
+  $('#confirmModal').classList.remove('open');
+  if (run) run($('#confirmCheck').checked);
 }
 function confirmDeleteVendor(id) {
   const v = DataStore.get(id);
@@ -2554,7 +2573,7 @@ function confirmDeleteVendor(id) {
   showConfirm({
     icon: '🗑️',
     title: `Delete ${v.companyName}?`,
-    message: 'This will permanently remove the vendor and all associated data. This action cannot be undone.',
+    message: 'This will permanently remove the vendor and all associated data. It can only be brought back from a backup made earlier (Settings → Download full backup).',
     confirmText: 'Delete Vendor',
     onConfirm: () => {
       DataStore.remove(id);
@@ -2567,14 +2586,21 @@ function confirmDeleteVendor(id) {
   });
 }
 function confirmClearData() {
+  const dept = State.adminDept || '';
+  const count = DataStore.getAll().length;
+  if (!count) { toast(`There are no ${dept} vendors to clear`, 'info'); return; }
   showConfirm({
     icon: '⚠️',
-    title: 'Clear all data?',
-    message: `This will permanently delete ALL ${State.adminDept || ''} vendors and activity. Other departments are not affected. This cannot be undone.`,
-    confirmText: 'Clear Everything',
-    onConfirm: () => {
-      DataStore.clearAll();
-      toast('All data cleared', 'info');
+    title: `Delete all ${dept} vendors (${count})?`,
+    message: 'A full backup is downloaded first. Then every vendor and document in this department is deleted. Other departments are not affected.',
+    typeText: dept,
+    confirmText: 'Back up and delete',
+    onConfirm: async () => {
+      const saved = await Backup.download();
+      if (!saved) { toast('Nothing was deleted, because the backup did not finish.', 'warning', 7000); return; }
+      if (State.adminDept !== dept) return; // switched department meanwhile
+      DataStore.clearAll(saved);
+      toast(`All ${dept} vendors deleted. Keep the backup file to restore them.`, 'info', 7000);
       navigate('dashboard');
     }
   });
@@ -2810,36 +2836,150 @@ function downloadFile(content, filename, type) {
   const a = document.createElement('a');
   a.href = url; a.download = filename;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 60000); // large backups need time to save
 }
-function importVendors() {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = '.json';
-  input.onchange = e => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = ev => {
+
+/* ═══════════════════ BACKUP & RESTORE ═══════════════════
+   One JSON file with every vendor in BOTH departments and all their
+   documents. Restoring only adds what is missing, unless the admin ticks
+   the box to replace existing vendors as well. */
+const Backup = {
+  LAST_KEY: 'vendoriq_last_backup',
+  REMIND_AFTER: 7 * 86400000,
+  busy: false,
+
+  last() {
+    try { return parseInt(localStorage.getItem(this.LAST_KEY)) || 0; } catch (e) { return 0; }
+  },
+  progress(text) {
+    const el = $('#backupStatus');
+    if (el) el.textContent = text;
+  },
+  renderStatus() {
+    const last = this.last();
+    if (!this.busy) this.progress(last
+      ? `Last backup from this browser: ${new Date(last).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}`
+      : 'No backup has been downloaded from this browser yet.');
+    const due = Auth.mode === 'admin' && DataStore.cache.length > 0 && Date.now() - last > this.REMIND_AFTER;
+    const banner = $('#backupBanner');
+    if (banner) banner.style.display = due ? 'flex' : 'none';
+    const text = $('#backupBannerText');
+    if (text) text.textContent = last ? `Your last vendor backup from this browser was ${timeAgo(last)}.` : 'You have not downloaded a vendor backup from this browser yet.';
+  },
+
+  // Returns the ids in the file, or false unless every vendor and document was read
+  async download() {
+    if (this.busy) return false;
+    if (!window.FB || !DataStore._subscribed || !DataStore.cache.length) { toast('No vendors loaded yet. Try again in a moment.', 'warning'); return false; }
+    this.busy = true;
+    try {
+      const vendors = JSON.parse(JSON.stringify(DataStore.cache));
+      const vendorDocs = {};
+      let done = 0, files = 0, missing = 0;
+      const queue = vendors.slice();
+      const worker = async () => {
+        for (let v = queue.shift(); v; v = queue.shift()) {
+          const docs = await window.FB.getVendorDocs(v.id);
+          if (Object.keys(docs).length) vendorDocs[v.id] = docs;
+          files += Object.keys(docs).length;
+          missing += Object.keys(v.documents || {}).filter(id => !docs[id]).length;
+          this.progress(`Preparing backup: ${++done} of ${vendors.length} vendors…`);
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      if (!DataStore._subscribed) return false; // signed out meanwhile
+      const now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}`;
+      downloadFile(JSON.stringify({ type: 'vivo-vendor-backup', version: 1, createdAt: now.getTime(), vendors, vendorDocs }), `vendor-backup_${stamp}.json`, 'application/json');
+      try { localStorage.setItem(this.LAST_KEY, String(now.getTime())); } catch (e) {}
+      DataStore.logActivity(`Backup downloaded: ${vendors.length} vendors, ${files} documents`, 'green');
+      toast(`Backup downloaded: ${vendors.length} vendors and ${files} documents.${missing ? ` ${missing} listed document(s) were never stored, so they are not in it.` : ''}`, 'success', 7000);
+      return vendors.map(v => v.id);
+    } catch (e) {
+      toast('Backup failed, nothing was downloaded: ' + (e.code || e.message), 'error', 7000);
+      return false;
+    } finally {
+      this.busy = false;
+      this.renderStatus();
+    }
+  },
+
+  // Check a file and return { vendors, docs, createdAt }, or throw a readable error
+  parse(text) {
+    let data;
+    try { data = JSON.parse(text); } catch (e) { throw new Error('This is not a valid backup file.'); }
+    const raw = Array.isArray(data) ? data : data && data.vendors;
+    if (!Array.isArray(raw)) throw new Error('This is not a vendor backup file.');
+    const seen = new Set();
+    const vendors = [];
+    raw.forEach(r => {
+      if (!r || typeof r !== 'object' || !r.companyName) return;
+      const v = normalizeVendor({ ...r, id: VENDOR_ID_RE.test(r.id) ? r.id : uid() });
+      if (!v || seen.has(v.id)) return;
+      seen.add(v.id);
+      // Older records have no department (they count as Marcom): keep them exactly as they were
+      if (v.department !== undefined && !DEPARTMENTS.includes(v.department)) v.department = DEFAULT_DEPT;
+      vendors.push(v);
+    });
+    if (!vendors.length) throw new Error('No vendors were found in this file.');
+    const docs = {};
+    vendors.forEach(v => {
+      const d = (!Array.isArray(data) && data.vendorDocs && data.vendorDocs[v.id]) || {};
+      DOC_CHECKLIST.forEach(({ id }) => {
+        if (typeof d[id] === 'string') (docs[v.id] = docs[v.id] || {})[id] = d[id];
+      });
+    });
+    return { vendors, docs, createdAt: Number(data.createdAt) || 0, skipped: raw.length - vendors.length };
+  },
+
+  choose() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json';
+    input.onchange = () => { if (input.files[0]) this.openFile(input.files[0]); };
+    input.click();
+  },
+  async openFile(file) {
+    if (this.busy) return;
+    if (!DataStore._loaded) { toast('Vendors are still loading. Try again in a moment.', 'warning'); return; }
+    let b;
+    try { b = this.parse(await file.text()); } catch (e) { toast(e.message, 'error', 6000); return; }
+    const missing = b.vendors.filter(v => !DataStore.get(v.id));
+    const existing = b.vendors.length - missing.length;
+    const when = b.createdAt ? ` from ${new Date(b.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : '';
+    showConfirm({
+      icon: '♻️',
+      title: 'Restore this backup?',
+      message: `This file${when} has ${b.vendors.length} vendor(s). To be added back: ${missing.length}. Already in the portal and left unchanged: ${existing}.${b.skipped ? ` ${b.skipped} unreadable or repeated record(s) will be skipped.` : ''}`,
+      checkbox: existing ? `Also replace the ${existing} already in the portal with the backup version. Any changes made since the backup will be lost.` : '',
+      confirmText: 'Restore',
+      onConfirm: replace => this.restore(b, replace)
+    });
+  },
+  async restore(b, replace) {
+    // Checked again here: a vendor may have been added while the dialog was open
+    const list = b.vendors.filter(v => replace || !DataStore.get(v.id));
+    if (!list.length) { toast('Nothing to restore. Every vendor in this file is already in the portal.', 'info', 5000); return; }
+    this.busy = true;
+    let ok = 0;
+    const failed = [];
+    for (const v of list) {
+      this.progress(`Restoring ${ok + failed.length + 1} of ${list.length}…`);
       try {
-        const data = JSON.parse(ev.target.result);
-        const list = Array.isArray(data) ? data : (data.vendors || []);
-        let count = 0;
-        list.forEach(raw => {
-          if (raw && raw.companyName) {
-            const v = normalizeVendor({ ...raw, id: VENDOR_ID_RE.test(raw.id) ? raw.id : uid() });
-            if (!DEPARTMENTS.includes(v.department)) v.department = State.adminDept || DEFAULT_DEPT;
-            DataStore.save(v); count++;
-          }
-        });
-        toast(`Imported ${count} vendors`, 'success');
-        navigate('vendors');
-      } catch { toast('Invalid JSON file', 'error'); }
-    };
-    reader.readAsText(file);
-  };
-  input.click();
-}
+        // Vendor and documents together, so a vendor is never half restored
+        await window.FB.submitVendor(v.id, v, b.docs[v.id] || {}, {});
+        delete _docCache[v.id];
+        ok++;
+      } catch (e) { failed.push(v.companyName); }
+    }
+    this.busy = false;
+    this.renderStatus();
+    if (ok) DataStore.logActivity(`Restored ${ok} vendors from a backup`, 'green');
+    if (failed.length) toast(`Restored ${ok}. Could not restore ${failed.length}: ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? '…' : ''}`, 'error', 9000);
+    else toast(`Restored ${ok} vendor${ok === 1 ? '' : 's'}`, 'success', 5000);
+  }
+};
 
 /* ═══════════════════ SEED DEMO DATA ═══════════════════ */
 function seedDemoData() {

@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261224e" />
+  <link rel="stylesheet" href="style.css?v=20261224f" />
   <!-- Firebase bridge (connects the app to the database + admin login) -->
-  <script type="module" src="firebase-init.js?v=20261224e"></script>
+  <script type="module" src="firebase-init.js?v=20261224f"></script>
 </head>
 <body>
 
@@ -283,6 +283,11 @@
           Review Pending
         </button>
       </div>
+    </div>
+
+    <div class="draft-banner" id="backupBanner" style="display:none">
+      <span id="backupBannerText"></span>
+      <button class="btn btn-ghost" type="button" onclick="Backup.download()">Download backup</button>
     </div>
 
     <!-- STAT CARDS -->
@@ -570,10 +575,12 @@
       </div>
       <div class="glass-card settings-card">
         <h3>Data Management</h3>
-        <p class="text-muted">Manage your vendor data and storage.</p>
+        <p class="text-muted">A full backup has every vendor in both departments and all their documents. It contains bank details and ID papers, so keep the file somewhere private.</p>
+        <p class="text-muted" id="backupStatus" role="status"></p>
         <div class="settings-actions">
-          <button class="btn btn-secondary" onclick="exportVendorList()">Export All Vendors (JSON)</button>
-          <button class="btn btn-secondary" onclick="importVendors()">Import Vendors</button>
+          <button class="btn btn-primary" onclick="Backup.download()">Download Full Backup</button>
+          <button class="btn btn-secondary" onclick="Backup.choose()">Restore from Backup</button>
+          <button class="btn btn-secondary" onclick="exportVendorList()">Export Vendor List (CSV)</button>
           <button class="btn btn-danger" onclick="confirmClearData()">Clear All Data</button>
         </div>
       </div>
@@ -625,6 +632,11 @@
     <div class="confirm-icon" id="confirmIcon"></div>
     <h3 id="confirmTitle">Are you sure?</h3>
     <p id="confirmMessage">This action cannot be undone.</p>
+    <label class="confirm-check" id="confirmCheckWrap" style="display:none"><input type="checkbox" id="confirmCheck" /> <span id="confirmCheckText"></span></label>
+    <div class="form-group confirm-type" id="confirmTypeWrap" style="display:none">
+      <label for="confirmTypeInput">Type <strong id="confirmTypeWord"></strong> to continue</label>
+      <input type="text" class="form-input" id="confirmTypeInput" autocomplete="off" />
+    </div>
     <div class="confirm-actions">
       <button class="btn btn-secondary" onclick="closeConfirm()">Cancel</button>
       <button class="btn btn-danger" id="confirmBtn" onclick="executeConfirm()">Confirm</button>
@@ -635,6 +647,6 @@
 <!-- TOAST CONTAINER -->
 <div class="toast-container" id="toastContainer"></div>
 
-<script src="script.js?v=20261224e"></script>
+<script src="script.js?v=20261224f"></script>
 </body>
 </html>
